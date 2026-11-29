@@ -110,6 +110,25 @@ def test_range_helpers_without_real_range():
                                     range_position=0.3)) == 0.3
 
 
+def test_range_width_pct_basis_is_high_low_over_price():
+    """Chronicles v2 (Worker C): range_width_pct is
+    (high - low) / current price, as a percent — NOT (high - low) /
+    low, and NOT a share of the range. The v1 SSV article cited
+    "range width 35.3%" without saying what it was 35.3% of; the
+    SSV fixture numbers pin the basis: (2.35 - 1.53) / 2.32 = 35.3%.
+    The prompt must state this basis (option (a)) whenever the
+    number is cited."""
+    from schedulers.snapshot import range_width_pct_of
+
+    ssv = {"high_24h": 2.35, "low_24h": 1.53, "price": 2.32}
+    assert range_width_pct_of(ssv) == pytest.approx(35.3, abs=0.05)
+    # The other candidate bases give different answers, so this is
+    # not a vacuous check: over the low it would be 53.6%, over the
+    # high 34.9%.
+    assert range_width_pct_of(ssv) != pytest.approx(
+        (2.35 - 1.53) / 1.53 * 100, abs=0.05)
+
+
 # ------------------------------------------------- step 1: to_dict / prompt dict
 def test_to_dict_omits_none_fields():
     from schedulers.snapshot import CardSnapshot

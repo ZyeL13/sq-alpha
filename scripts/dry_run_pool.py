@@ -35,6 +35,7 @@ import schedulers.orchestrator as orch  # noqa: E402
 import schedulers.sketchnote as sketchnote  # noqa: E402
 import storage.memory_store as memory_store  # noqa: E402
 import storage.posts_csv as posts_csv  # noqa: E402
+from config import LONGFORM_TARGET_WORDS  # noqa: E402
 from generators.json_validate import validate_draft_json  # noqa: E402
 from processors.draft_scoring import _token_numbers  # noqa: E402
 from processors.score import score_token  # noqa: E402
@@ -149,21 +150,29 @@ ARTICLE_OUT_JSON = os.path.expanduser(
     "~/workspace/your_files/sq-alpha-dryrun-article-pyr.json")
 
 
-def _run_article_dry_run():
+def _run_article_dry_run(state_dir=None):
     """Article dry-run (spec §7/§9): a PYR-style fixture token
     (price 0.0210, chg -48.8, volume 500_000, no news, range near
     low) + a real CardSnapshot built from PYR_CLOSES + a stubbed LLM
-    returning tests/fixtures/pyr_article_good.json -> the REAL
+    returning tests/fixtures/pyr_chronicle_good.json -> the REAL
     generate_longform (prompt, §6 gates, LAST_DRAFT_META) and the
     REAL finalize_draft (banner render). The banner PNG + article
     JSON are copied to ~/workspace/your_files/ for inspection.
-    Returns a report dict (ok=False with a reason on any failure)."""
+    Returns a report dict (ok=False with a reason on any failure).
+
+    `state_dir` (the dry-run's out/state dir): the lead gate's
+    store is redirected there, like every other state file in
+    main(). Without the redirect the dry-run replays the same
+    canned article against the REAL store, so the second run
+    collides with the lead the first run recorded (by design —
+    the gate works) and the article dry-run fails.
+    """
     import generators.post_generator as pg
     import llm as llm_mod
 
     fixtures = os.path.join(os.path.dirname(os.path.dirname(
         os.path.abspath(__file__))), "tests", "fixtures")
-    with open(os.path.join(fixtures, "pyr_article_good.json")) as f:
+    with open(os.path.join(fixtures, "pyr_chronicle_good.json")) as f:
         article = json.load(f)
 
     pyr_token = dict(PYR_TOKEN)
@@ -178,6 +187,9 @@ def _run_article_dry_run():
     real_build_snapshot = orch.build_snapshot
     real_format_counts = orch.get_format_counts
     real_meta = dict(llm_mod.last_call_meta or {})
+    real_lead_unique = pg.lead_is_unique
+    real_record_lead = pg.record_article_lead
+    real_leads_path = pg._LEADS_PATH
 
     def _fake_llm(prompt, system_prompt=None, category=None, **kwargs):
         return json.dumps(article)
@@ -186,6 +198,21 @@ def _run_article_dry_run():
     orch.build_snapshot = lambda t: snapshot
     orch.get_format_counts = lambda: {"image": 0, "longform": 0}
     llm_mod.last_call_meta = {"provider": "dry-run", "model": "fixture"}
+    if state_dir is not None:
+        # Isolate the lead store (real functions, tmp path).
+        try:
+            from generators.article_leads import (
+                lead_is_unique as _real_unique,
+                record_article_lead as _real_record)
+        except ImportError:
+            pass
+        else:
+            leads_path = os.path.join(state_dir, "article_leads.json")
+            pg.lead_is_unique = (
+                lambda t, s: _real_unique(t, s, path=leads_path))
+            pg.record_article_lead = (
+                lambda t, s: _real_record(t, s, path=leads_path))
+            pg._LEADS_PATH = leads_path
     try:
         draft = orch.prepare_draft(pyr_token, "LOSERS", {})
         if draft is None:
@@ -196,6 +223,9 @@ def _run_article_dry_run():
         orch.build_snapshot = real_build_snapshot
         orch.get_format_counts = real_format_counts
         llm_mod.last_call_meta = real_meta
+        pg.lead_is_unique = real_lead_unique
+        pg.record_article_lead = real_record_lead
+        pg._LEADS_PATH = real_leads_path
     if fmt != "longform":
         return {"ok": False,
                 "reason": f"expected longform, got {fmt}"}
@@ -269,7 +299,7 @@ def main():
         "$NOVA slipped -2.1% on thin volume, nothing to chase.")
 
     # ---- article dry-run: real generate_longform + real banner ----
-    article_run = _run_article_dry_run()
+    article_run = _run_article_dry_run(state_dir)
 
     # ---- recorders for the winner-only side effects ----
     scored = []       # (symbol, DraftScore)
@@ -375,7 +405,8 @@ def main():
     if article_run.get("ok"):
         lines.append(f"  fmt={article_run['fmt']} title={article_run['title']!r}")
         lines.append(f"  words={article_run['words']} chars={article_run['chars']} "
-                     "(target 550-750 words)")
+                     f"(target {LONGFORM_TARGET_WORDS[0]}-"
+                     f"{LONGFORM_TARGET_WORDS[1]} words)")
         lines.append(f"  banner={article_run['banner_path']} "
                      f"style={article_run['banner_style']}")
         lines.append(f"  article json: {ARTICLE_OUT_JSON}")

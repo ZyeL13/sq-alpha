@@ -17,9 +17,50 @@ from prompts.styles import (
     select_post_format_with_reason,
     verb_for_change,
 )
-from config import LONGFORM_MAX_TOKENS, LONGFORM_TARGET_WORDS, PROMPT_VERSION
-from generators.json_validate import parse_json_reply, validate_article_json, validate_draft_json
+from config import (LONGFORM_MAX_TOKENS, LONGFORM_REPAIR_MAX_TOKENS,
+                    LONGFORM_TARGET_WORDS, PROMPT_VERSION)
+from generators.json_validate import (ARTICLE_FIELDS, parse_json_reply,
+                                      validate_article_json,
+                                      validate_draft_json)
+# Lead gate (Chronicles, Worker A owns generators/article_leads):
+# the import is defensive so this module stays importable until
+# Worker A's module lands on the branch; while it is absent the
+# lead check is skipped (audit-logged in generate_longform) and
+# the whole-article similarity check still applies. Tests patch
+# these names directly. The store loader is imported the same way:
+# lead_is_unique returns a reason code, not the leads themselves,
+# so the retry avoid-list reads the stored leads from the store
+# (see _stored_lead_openers).
+try:
+    from generators.article_leads import lead_is_unique, record_article_lead
+except ImportError:  # Worker A has not landed the module yet
+    lead_is_unique = None
+    record_article_lead = None
+try:
+    from generators.article_leads import (
+        DEFAULT_LEADS_PATH as _LEADS_PATH,
+        _load_leads as _load_stored_leads)
+except ImportError:  # same module as above; kept separate so a
+    # partial import can never clear the two names above.
+    _LEADS_PATH = None
+    _load_stored_leads = None
+from generators.chronicles_identity import (
+    NAME as CHRONICLES_NAME, TAGLINE as CHRONICLES_TAGLINE)
+from generators.record_footer import (
+    format_record_line as _format_record_line)
 from generators.quality_gate import validate_post, validate_longform, is_similar_to_recent, clean_redundant_symbol_references, proofread_post, validate_mode_post
+# Chronicles v2 (Worker B): the arc is chosen by the data in code
+# (generators/story_arcs) and the prompt receives only the 2-3
+# metaphors fitting that arc (generators/metaphor_registry) — never
+# the full list, never the four v1-overused phrases.
+from generators.metaphor_registry import (
+    allowed_metaphors as _allowed_metaphors,
+    record_metaphor_use as _record_metaphor_use,
+)
+from generators.story_arcs import (
+    classify_arc as _classify_arc,
+    frame_for_arc as _frame_for_arc,
+)
 from processors.draft_scoring import _token_numbers, find_unmatched_numbers
 from storage.post_history import record_post as add_to_recent
 import logging_config
@@ -451,43 +492,118 @@ def build_research_pack(token: Dict[str, Any], snapshot, category: str,
     }
 
 
+_ARTICLE_PART_KEYS = ("opening", "chronicle", "conflict", "last_word")
+_ARTICLE_PART_LABELS = (
+    ("THE OPENING", "opening"),
+    ("THE CHRONICLE", "chronicle"),
+    ("THE UNWRITTEN CONFLICT", "conflict"),
+    ("THE LAST WORD", "last_word"),
+)
+
+
 def _assemble_article_body(article: dict) -> str:
-    """The publishable body text of a validated article JSON: the 7
-    sections with their uppercase labels, in order."""
-    labels = (
-        ("THESIS", "thesis"),
-        ("WHAT HAPPENED", "what_happened"),
-        ("WHY IT MATTERS", "why_it_matters"),
-        ("BULL CASE", "bull_case"),
-        ("BEAR CASE", "bear_case"),
-        ("LIMITS AND INVALIDATION", "limits"),
-        ("CONCLUSION", "conclusion"),
-    )
+    """The publishable body text of a validated article JSON: the 4
+    parts joined with paragraph breaks only — no section labels.
+    The labels live in the JSON contract and in the gates, never in
+    what the reader sees (Chronicles v2)."""
+    return "\n\n".join(article[key].strip()
+                       for key in _ARTICLE_PART_KEYS)
+
+
+def _assemble_labelled_body(article: dict) -> str:
+    """The labelled form of the same 4 parts, for the text gate
+    (validate_longform) only: the gate splits the body on the
+    uppercase labels, so it still sees the parts it checks. Never
+    published."""
     parts = []
-    for label, key in labels:
+    for label, key in _ARTICLE_PART_LABELS:
         parts.append(f"{label}\n\n{article[key].strip()}")
     return "\n\n".join(parts)
+
+
+def _append_article_footer(body: str, token, facts) -> str:
+    """Append the v2 article footer: the compact record line plus the
+    series signature (identity name + tagline). Wired at integration
+    (Chronicles v2): the footer is added AFTER validation — the gates
+    see the labelled form and the JSON — so its code-formatted
+    numbers are exact by construction and it never trips a gate."""
+    record_line = _format_record_line(token, facts)
+    signature = f"{CHRONICLES_NAME} — {CHRONICLES_TAGLINE}"
+    lines = [line for line in (record_line, signature) if line]
+    if not lines:
+        return body
+    return body + "\n\n" + "\n".join(lines)
+
+
+def _first_sentence(text: str) -> str:
+    """The first sentence of a part's text (the article lead), for
+    the lead gate: split on sentence terminators, fall back to the
+    whole text when it carries none."""
+    import re
+
+    stripped = (text or "").strip()
+    if not stripped:
+        return ""
+    parts = re.split(r"(?<=[.!?])\s+", stripped)
+    return parts[0].strip() if parts else stripped
+
+
+def _stored_lead_openers() -> list:
+    """First sentences of the stored article leads, for the retry
+    avoid-list. Worker A's lead_is_unique returns a reason code
+    ("lead_opening_too_similar", ...), not the leads — the leads
+    themselves are read back from the store. Returns [] when the
+    store is unavailable or empty (the loader never raises)."""
+    if _load_stored_leads is None or _LEADS_PATH is None:
+        return []
+    try:
+        stored = _load_stored_leads(_LEADS_PATH)
+    except Exception:
+        return []
+    openers = []
+    for entry in stored or []:
+        first = _first_sentence(str((entry or {}).get("opening") or ""))
+        if first:
+            openers.append(f"- {first}")
+    return openers
 
 
 def build_longform_prompt(token: Dict[str, Any], category: str,
                           scores: Dict[str, float] | None = None,
                           research_pack: "dict | None" = None,
-                          require_question: bool = False) -> str:
-    """Build the user prompt for one long-form article (redesign,
-    spec §3.2/§4.2).
+                          require_question: bool = False,
+                          arc: "str | None" = None,
+                          allowed_metaphors: "list | None" = None) -> str:
+    """Build the user prompt for one long-form article (Chronicles
+    of the Market: the 4-part contract).
 
-    Research pack as JSON + the section contracts (each section's job
-    stated once) + the §3.1 principles stated once. The old prompt's
-    ~7x repeated caution is deleted, not reworded: the prompt says
-    "never invent" exactly once, and the system prompt is the trimmed
+    Research pack as JSON + the part contracts (each part's job
+    stated once) + the §3.1-style principles stated once + the §5
+    language guidance stated once. The old prompt's ~7x repeated
+    caution is deleted, not reworded: the prompt says "never invent"
+    exactly once, and the system prompt is the trimmed
     REBATE_SYSTEM_CORE. Output is JSON (same contract as step 1).
     Callers that already built a pack pass it; otherwise one is
     built here from the token (no snapshot, no memory).
 
-    require_question (experiment): add ONE line instructing that
-    CONCLUSION must end with one specific discussion question. The
-    line repeats no section job and no §3.1 principle, so the
-    prompt-contract tests still count each exactly once.
+    require_question (experiment, deep-signal): the question meaning
+    is RETIRED for long-form (Chronicles round 2, point 3 — zyel's
+    latest instruction overrides the experiment's question rule).
+    When set, ONE line is added reinforcing the opposite: THE LAST
+    WORD must close on a restrained impression ending with a period,
+    never a question. The line repeats no part job and no §3.1
+    principle, so the prompt-contract tests still count each exactly
+    once. Short-form's question rule is separate (build_prompt's
+    mode block + validate_mode_post) and unchanged.
+
+    Chronicles v2: the NARRATIVE FRAME is code-chosen from the data
+    (generators/story_arcs.classify_arc) and the prompt receives
+    only the 2-3 metaphors fitting that arc
+    (generators/metaphor_registry.allowed_metaphors) — the four
+    v1-overused phrases never appear here. Callers may pass a
+    precomputed arc / allowed-metaphor list (generate_longform does,
+    so it can record the chosen metaphor on success); otherwise
+    both are derived from the research pack here.
     """
     import json as _json
 
@@ -498,46 +614,82 @@ def build_longform_prompt(token: Dict[str, Any], category: str,
         research_pack = build_research_pack(token, None, category,
                                             justification)
     pack = research_pack
+    if arc is None:
+        arc, frame = _classify_arc(pack, token)
+    else:
+        frame = _frame_for_arc(arc)
+    if allowed_metaphors is None:
+        allowed_metaphors = _allowed_metaphors(arc)
+    if allowed_metaphors:
+        metaphor_line = (
+            "- Allowed metaphors, used sparingly and at most one each: "
+            + ", ".join(allowed_metaphors) + ". Use no other guiding "
+            "metaphor.")
+    else:
+        metaphor_line = (
+            "- No metaphor is assigned to this arc: write plainly, "
+            "without a guiding image.")
     stance = pack["stance"]
     chg = token.get("price_change_percent", 0) or 0
     verb = verb_for_change(chg)
     lo, hi = LONGFORM_TARGET_WORDS
     memory_block = f"\nMEMORY: {pack['memory']}" if pack.get("memory") else ""
-    question_line = ""
+    impression_line = ""
     if require_question:
-        question_line = ("\nCONCLUSION must end with one specific discussion "
-                         "question (a number, a choice, or a falsifiable "
-                         "claim) — it is the post's discussion prompt.")
+        impression_line = ("\nTHE LAST WORD must close on a restrained "
+                           "observation or impression ending with a period "
+                           "— never a question, never a reader-directed "
+                           "interrogative.")
 
     prompt = f"""You are writing a long-form market analysis article for Binance Square.
 
 GOAL: Explain what is happening with ${symbol} and what would prove the read wrong.
 
+NORTH STAR ({CHRONICLES_NAME}): every movement leaves a record, and not every record reveals its meaning.
+
 STANCE (code-derived — argue this stance, do not choose another): {stance}
 ANGLE (why this is an article): {pack.get("angle")}
+NARRATIVE FRAME (code-chosen from the data — this is the story; do not substitute another arc):
+- Arc: {arc}
+- About: {frame["about"]}
+- Do not force: {frame["do_not_force"]}
 HEADLINE VERB for a {chg:+.1f}% move: {verb}
 
 RESEARCH PACK (JSON — cite ONLY numbers from here):
 {_json.dumps(pack, sort_keys=True, default=str)}{memory_block}
 
 PRINCIPLES (each applies once):
-- Every section must add information no earlier section stated.
-- A limitation is stated once, in LIMITS AND INVALIDATION only.
-- Separate fact, interpretation, speculation: a fact is a RESEARCH PACK number; an interpretation is a read labeled by its reasons; speculation names the unknown and the specific datum that would resolve it, and belongs only in LIMITS AND INVALIDATION and CONCLUSION.
-- State a conclusion when the data supports it: the article argues the stance above.
+- Every part must add information no earlier part stated.
+- Every paragraph must move the story one step further, never restate a fact with different synonyms.
+- A limitation is stated once, in Part III or Part IV only.
+- Separate fact, interpretation, speculation: a fact is a RESEARCH PACK number; an interpretation is a read labeled by its reasons; speculation names the unknown and the specific datum that would resolve it, and belongs only in Part III and Part IV.
+- State a conclusion when the data supports it: the article argues the stance above — but the conclusion itself lives ONLY in THE LAST WORD, never inside the opening, the chronicle, or the conflict.
 - Missing data is named specifically, from the MISSING list in the research pack — never "limited data" in the abstract.
 
-SECTIONS — {lo}-{hi} words total. Each section has one job; do that job and nothing else. Every section MUST be at least 30 words (CONCLUSION at least 25) — count each section before replying; a shorter section fails validation:
-- THESIS (60-90 words, one paragraph): the stance, the single strongest reason, and the one number that matters most. No caveats, no meta-commentary.
-- WHAT HAPPENED (80-120 words): the tape as a path — where price sits in its 24h range, volume vs its 7-day average, BTC-relative performance. Numbers stated here are not repeated in later sections, except the headline number in THESIS.
-- WHY IT MATTERS (80-120 words): market context — what this move means vs normal behavior for this token, and who it matters to. The comparison is the new information, not the move.
-- BULL CASE (60-100 words): the strongest bull argument from the data, with its number. Or the two sentences "No bullish case in these data. Nothing in the pack supports a bull read." and stop.
-- BEAR CASE (60-100 words): the mirror of BULL CASE, analysis first, at most one closing sentence of scope. Or the two sentences "No bearish case in these data. Nothing in the pack supports a bear read." and stop.
-- LIMITS AND INVALIDATION (60-90 words): the only section that states limitations. Each limitation once, named from the MISSING list. Plus one specific invalidation condition: a price level or a data point that would prove the read wrong.
-- CONCLUSION (40-70 words): restate the stance and the single condition to watch, in one line. No new claims, no new numbers, no fresh hedging. Must end with terminal punctuation.{question_line}
+DATA ROLES — numbers enter the narrative by role, not by inventory:
+- opening fact: the one number that earns attention (usually the anomaly itself);
+- baseline: the starting point a move is measured from;
+- turning point: the number that shows something changed;
+- supporting evidence: a number that strengthens an interpretation already argued;
+- unresolved evidence: a number that keeps uncertainty open.
+NOT every number must enter the narrative — a number with no role stays out of the prose; the key metrics live in the record line, not in the story.
+
+LANGUAGE (brief §5 — devices used sparingly, never forced):
+{metaphor_line}
+- Banned: archaic or fake-Shakespearean language; forced king, empire, or war references; "In the ever-evolving landscape"; "That distinction matters"; repeating "It remains to be seen"; and the template habits the text gate rejects: "leaves room for", "size is not explanation", "in plain terms", "that gap prevents", "neither can be asserted", "go beyond the evidence", "that makes restraint", "a lack of analysis".
+
+PARTS — {lo}-{hi} words total. Each part has one job; do that job and nothing else. One job per paragraph: a paragraph does exactly one job — never pack interpretation, missing data, and a conclusion into a single paragraph. Every part MUST be at least 30 words (THE LAST WORD at least 25) — count each part before replying; a shorter part fails validation:
+- THE OPENING (80-120 words, one paragraph): the most meaningful or most unusual verified event in the pack — never a mechanical price, percentage, or volume summary. Open on the central tension the event creates, without explaining everything yet.
+- THE CHRONICLE (150-220 words): verified events in chronological order, told from the research pack's path facts — the 24h-ago price, the session low and high with the hours at which each occurred, the position in the 24h range, volume vs its 7-day average, and performance vs BTC. When the snapshot or path facts are missing, write a shorter, restrained chronicle from the verified snapshot alone — never manufacture a timeline.
+- THE UNWRITTEN CONFLICT (150-220 words): the strongest evidence-supported positive reading AND the strongest evidence-supported cautious reading, developed in prose — no BULL or BEAR headings. Write it in two paragraphs: the first weighs the two readings; the second, on its own, names what the record cannot establish — never in the same paragraph as the interpretation, and never with a conclusion. Show the two forces in prose and let them stand: never label either side as "the X reading", never rank the interpretations against each other, and never close with an "on balance" verdict. The stance above is preserved; never manufacture certainty, and missing evidence never implies weakness.
+- THE LAST WORD (60-90 words): return to the tension the opening raised and close the reading — convey what the evidence means without lecturing, and leave the reader with one relevant thought to carry away. The condition that would prove the read wrong belongs here only when it helps the reader see what still needs proving, never as a report instruction. No new facts, no new numbers. Must end with terminal punctuation — a period, closing on a restrained observation or impression, never a question.{impression_line}
+- INVALIDATION (one sentence, JSON field only — never printed in the body, and not counted in the parts total): the single condition that would prove the stance wrong.
 
 RULES:
-- Lowercase everything except ${symbol} and other $TOKENS
+- Use normal sentence capitalization throughout (the old lowercase rule does not apply to long-form: sentence starts are capitalized, titles are Title Case).
+- Headline must be Title Case: capitalize every major word (minor words like 'at', 'the', 'of' may stay lowercase) — never an all-lowercase headline like 'surges at the range edge', and never an ALL-CAPS word in the headline (write 'Collapses', not 'COLLAPSES'). State the fact with a hook, in plain verbs — no sensational shouting.
+- Format numbers for reading: round percentages to 1 decimal, write money with $ and commas ($106.0M for millions), round ratios to 2 decimals — never dump raw floats like 0.6000000024000001 or 133.33333333333331%.
+- range_width_pct is (24h high - 24h low) / current price, as a percent — state that basis whenever you cite it (e.g. a $2.35 high and $1.53 low against a $2.32 price is a 35.3% range width).
 - Use only the RESEARCH PACK above. Never invent numbers, technical levels, catalysts, or market sentiment.
 - An interpretation is a view with reasons, not a trade instruction: never tell readers to buy, sell, hold, enter, or exit, and never present the article as financial advice.
 - Refer to the token as ${symbol} (with $ prefix, uppercase) exactly ONCE, in the first line of the body. In every later sentence use "the token" — never repeat the cashtag.
@@ -549,9 +701,87 @@ RULES:
 - Separate paragraphs with ONE blank line. Never write large text blocks.
 
 Reply with a single JSON object and nothing else:
-{{"title": "<article title, Title Case, no cashtag, <= 200 chars>", "stance": "{stance}", "thesis": "<THESIS>", "what_happened": "<WHAT HAPPENED>", "why_it_matters": "<WHY IT MATTERS>", "bull_case": "<BULL CASE>", "bear_case": "<BEAR CASE>", "limits": "<LIMITS AND INVALIDATION>", "conclusion": "<CONCLUSION>", "headline": "<short punchy headline, <= 90 chars>", "deck": "<one supporting sentence, <= 140 chars>"}}
+{{"title": "<article title, Title Case, no cashtag, <= 200 chars>", "stance": "{stance}", "opening": "<THE OPENING>", "chronicle": "<THE CHRONICLE>", "conflict": "<THE UNWRITTEN CONFLICT>", "last_word": "<THE LAST WORD>", "invalidation": "<the single condition that would prove the stance wrong, one sentence>", "headline": "<short punchy headline in natural Title Case, <= 90 chars>", "deck": "<one supporting sentence, <= 140 chars>"}}
 Rules for the JSON: "stance" MUST be exactly "{stance}". "headline" uses the headline verb above when it carries a verb. "deck" names a catalyst only when the research pack names one, and then verbatim. No markdown fences, no prose outside the JSON object."""
     return prompt
+
+
+# Field-targeted repair (Chronicles): when attempt 1 fails in
+# validate_article_json with a reason that maps cleanly to ONE JSON
+# field, the retry repairs ONLY that field instead of regenerating
+# the whole article. The literary gate runs BEFORE the banner-text
+# gate in validate_article_json, so an attempt-1 headline failure
+# PROVES its opening already passed the literary gate — throwing
+# that opening away and re-rolling it (the old full-rewrite retry)
+# is what turned headline_all_caps into mechanical_opening on the
+# PYR/VOLT round-2 tests. Everything not in this map keeps the
+# existing full-rewrite retry unchanged.
+_FIELD_REPAIR_REASONS = {
+    "headline_all_caps": "headline",
+    "headline_too_long": "headline",
+    "headline_not_title_case": "headline",
+    "headline_verb_mismatch": "headline",
+    "deck_too_long": "deck",
+    "deck_names_catalyst_without_one": "deck",
+    "deck_catalyst_not_verbatim": "deck",
+    "mechanical_opening": "opening",
+}
+
+# Per-field repair instructions for the small repair prompt.
+# {verb} is the headline verb for this move, in Title Case.
+_FIELD_REPAIR_INSTRUCTIONS = {
+    "headline": (
+        "Write a replacement headline in Title Case — every non-minor "
+        "word starts with a capital letter — with no all-caps word of "
+        "2+ letters, at most 90 characters, and any verb in it "
+        "matching the size of the move (the headline verb for this "
+        "move is \"{verb}\", in Title Case)."),
+    "deck": (
+        "Write a replacement deck of at most 140 characters. Name a "
+        "catalyst only when the research pack names one, and then "
+        "quote it verbatim."),
+    "opening": (
+        "Write a replacement opening in the same literary voice — "
+        "open on the scene, never a price, percentage or volume "
+        "summary, and never open with the cashtag followed by a move "
+        "and a figure. Keep it about the same length as the original "
+        "opening (at least 30 words)."),
+}
+
+
+def _build_field_repair_prompt(field, article, reason, token, pack):
+    """Small repair prompt: ask for ONLY the failed field, as a
+    JSON object {"<field>": "..."}. The model gets a one-line
+    context (symbol, move, stance, catalyst) plus the rejected
+    value — never the whole article, and never the other fields
+    to rewrite."""
+    facts = pack.get("facts") or {}
+    symbol = token.get("symbol", "")
+    chg = facts.get("change_24h", token.get("price_change_percent", 0))
+    try:
+        chg_text = f"{float(chg):+.1f}%"
+    except (TypeError, ValueError):
+        chg_text = str(chg)
+    stance = pack.get("stance", "")
+    verb = verb_for_change(chg).title()
+    catalyst = (pack.get("catalyst") or {}).get("text")
+    context = (f"Context: ${symbol}, 24h change {chg_text}, "
+               f"stance {stance}.")
+    if catalyst:
+        context += f" Catalyst: {catalyst}."
+    return "\n".join([
+        "One field of a long-form article failed validation "
+        f"({reason}). Every other field already passed — do not "
+        "change them, do not rewrite the article.",
+        "Reply with a JSON object containing ONLY that field, and "
+        "nothing else:",
+        f'{{"{field}": "..."}}',
+        "",
+        _FIELD_REPAIR_INSTRUCTIONS[field].format(verb=verb),
+        "",
+        context,
+        f"Rejected value: {article.get(field)!r}",
+    ])
 
 
 def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, float],
@@ -568,16 +798,27 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
     "500 words max" target); after the retry fails the article is
     skipped and prepare_draft falls back to a short post
     (LONGFORM_FALLBACK). System prompt is REBATE_SYSTEM_CORE.
-    On success the validated article JSON is stashed under
+    After the gates pass, the lead gate checks the opening's first
+    sentence against recent article leads (generators.article_leads);
+    a collision is a validation failure (reason "lead_not_unique",
+    gate "1") with 1 retry carrying the stored leads as an
+    avoid-list, and a passing lead is recorded on success. On
+    success the validated article JSON is stashed under
     LAST_DRAFT_META["article"] and the research pack under
     LAST_DRAFT_META["research_pack"] (finalize_draft reads these for
     the banner; when absent it falls back to the code-built headline).
 
-    require_question (experiment, default False = today's behavior):
-    the prompt instructs CONCLUSION to end with one specific
-    discussion question, and after validate_article_json passes the
-    CONCLUSION must end with "?" — otherwise the article is
-    rejected with 1 retry carrying the failure reason, then None.
+    require_question (experiment, deep-signal; default False): the
+    question meaning is RETIRED for long-form (Chronicles round 2,
+    point 3 — zyel's latest instruction overrides the experiment's
+    question rule). The prompt reinforces the impression close, and
+    after validate_article_json passes, a LAST WORD carrying any "?"
+    (or not ending with ".") is rejected with 1 retry carrying the
+    failure reason, then None. That check is defense in depth: the
+    _gate_completeness rule in validate_article_json enforces the
+    same close unconditionally, so this branch fires only when that
+    gate is bypassed. Short-form's question gate is separate
+    (validate_mode_post) and unchanged.
     """
     import re
 
@@ -592,19 +833,36 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
         _, justification = select_post_format_with_reason(token, category, scores)
     pack = build_research_pack(token, snapshot, category, justification,
                                memory=memory)
+    # Chronicles v2: the arc is code-chosen from the pack and the
+    # prompt gets only its allowed metaphors; the first allowed
+    # metaphor is recorded on success (like the lead) so the next
+    # article with the same condition rotates to a different one.
+    arc, _frame = _classify_arc(pack, token)
+    allowed = _allowed_metaphors(arc)
     prompt = build_longform_prompt(token, category, scores, research_pack=pack,
-                                   require_question=require_question)
+                                   require_question=require_question,
+                                   arc=arc, allowed_metaphors=allowed)
 
     article = None
     body = None
     title = None
     last_reason = None
     last_gate = None
+    lead_avoid = None
     current_prompt = prompt
+    # Field-targeted repair state: set at the end of attempt 1 when
+    # its failure maps to one JSON field; the retry then asks for
+    # ONLY that field (small max_tokens) and splices it into the
+    # attempt-1 article instead of regenerating everything.
+    repair_field = None
+    repair_article = None
+    repair_mode = False
     for attempt in (1, 2):
         content = generate(current_prompt, system_prompt=REBATE_SYSTEM_CORE,
                            category=category, output_format="json",
-                           max_tokens=LONGFORM_MAX_TOKENS)
+                           max_tokens=(LONGFORM_REPAIR_MAX_TOKENS
+                                       if repair_mode
+                                       else LONGFORM_MAX_TOKENS))
         if not content or not isinstance(content, str):
             audit_logger.warning(f"GENERATE_LONGFORM_FAILED|{symbol}|{category}|no_content")
             return None
@@ -613,6 +871,12 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
         # truncation, not a success — reject and retry shorter.
         finish = (llm.last_call_meta or {}).get("finish_reason")
         if finish == "length":
+            if repair_mode:
+                # A cut repair reply is unusable — reject, no extra
+                # attempt (the production rule is 1 call + 1 retry).
+                audit_logger.info(
+                    f"REPAIR_FAILED|{symbol}|{category}|reason=truncated_length|field={repair_field}")
+                return None
             last_reason = "truncated_length"
             last_gate = "6a"
             audit_logger.info(
@@ -621,11 +885,34 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
                 current_prompt = (
                     prompt + "\n\nYour previous reply was cut off before "
                     "finishing (finish_reason=length). Rewrite the article "
-                    "at 500 words max, keeping all 11 JSON keys.")
+                    "at 500 words max, keeping all 9 JSON keys.")
                 continue
             break
 
         parsed = parse_json_reply(content)
+        if repair_mode:
+            # The repair reply must be {"<field>": "..."} only. An
+            # unusable reply is a reject (return None) — no crash,
+            # no extra attempt.
+            if parsed is None:
+                cause = "repair_reply_invalid_json"
+            elif not isinstance(parsed, dict) or repair_field not in parsed:
+                cause = "repair_reply_missing_field"
+            elif (not isinstance(parsed[repair_field], str)
+                    or not parsed[repair_field].strip()):
+                cause = "repair_reply_bad_value"
+            else:
+                cause = None
+            if cause:
+                audit_logger.info(
+                    f"REPAIR_FAILED|{symbol}|{category}|reason={cause}|field={repair_field}")
+                return None
+            # Splice the repaired field into a copy of the attempt-1
+            # article; the existing validation flow below (gates,
+            # impression check, lead gate) runs on it unchanged.
+            repaired = parsed[repair_field].strip()
+            parsed = dict(repair_article)
+            parsed[repair_field] = repaired
         if parsed is None:
             last_reason = "json_invalid"
             last_gate = "6b"
@@ -636,9 +923,12 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
             body_candidate = ""
             if isinstance(parsed, dict) and all(
                     k in parsed and isinstance(parsed[k], str)
-                    for k in ("thesis", "what_happened", "why_it_matters",
-                              "bull_case", "bear_case", "limits", "conclusion")):
-                body_candidate = _assemble_article_body(parsed)
+                    for k in ("opening", "chronicle", "conflict",
+                              "last_word")):
+                # The text gate validates the LABELLED form; the
+                # published body (assembled below, on success) has
+                # no labels.
+                body_candidate = _assemble_labelled_body(parsed)
             valid, result = validate_longform(
                 title_candidate, body_candidate, symbol=symbol)
             if not valid:
@@ -652,24 +942,96 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
                     last_reason = reason
                     last_gate = gate
                     detail = f"gate {gate}: {reason}"
+                    # Field-targeted repair: a reason that maps to
+                    # ONE field (and a parsed dict with the required
+                    # keys — completeness already passed before this
+                    # gate, so the rest of the article is intact)
+                    # retries by repairing only that field.
+                    if (attempt == 1
+                            and reason in _FIELD_REPAIR_REASONS
+                            and isinstance(parsed, dict)
+                            and all(k in parsed
+                                    and isinstance(parsed[k], str)
+                                    for k in ARTICLE_FIELDS)):
+                        repair_field = _FIELD_REPAIR_REASONS[reason]
+                        repair_article = parsed
                 elif (require_question
-                        and not str(parsed.get("conclusion") or "")
-                        .strip().endswith("?")):
-                    # Question gate (experiment): CONCLUSION must end
-                    # with one specific discussion question. Same
-                    # 1-retry mechanism as every other failure.
-                    last_reason = "conclusion_missing_question"
+                        and ("?" in str(parsed.get("last_word") or "")
+                             or not str(parsed.get("last_word") or "")
+                             .strip().endswith("."))):
+                    # Impression gate (experiment, round 2 point 3):
+                    # THE LAST WORD must close on a restrained
+                    # impression ending with a period — never a
+                    # question. Same 1-retry mechanism as every
+                    # other failure. The _gate_completeness rule in
+                    # validate_article_json enforces the same close
+                    # unconditionally, so this branch is defense in
+                    # depth for the experiment path.
+                    _lw = str(parsed.get("last_word") or "")
+                    last_reason = ("last_word_has_question"
+                                   if "?" in _lw
+                                   else "last_word_incomplete")
                     last_gate = "question"
-                    detail = ("CONCLUSION must end with one specific "
-                              "discussion question")
+                    detail = ("THE LAST WORD must close on a restrained "
+                              "impression ending with a period, never a "
+                              "question")
                 else:
-                    article = parsed
-                    title = title_candidate
-                    body = result.strip()
-                    break
+                    # Lead gate (Chronicles): the opening's first
+                    # sentence must not repeat a recent article lead.
+                    # A collision is a validation failure (gate "1")
+                    # with 1 retry carrying the stored leads as an
+                    # avoid-list; lead_is_unique is None while
+                    # Worker A's module has not landed — then the
+                    # whole-article similarity check below is the
+                    # only dedup, and the skip is audit-logged.
+                    lead_ok = True
+                    lead_stored = None
+                    if lead_is_unique is not None:
+                        lead_ok, lead_stored = lead_is_unique(
+                            title_candidate,
+                            _first_sentence(
+                                str(parsed.get("opening") or "")))
+                    else:
+                        audit_logger.warning(
+                            f"LEAD_GATE_UNAVAILABLE|{symbol}|{category}")
+                    if not lead_ok:
+                        last_reason = "lead_not_unique"
+                        last_gate = "1"
+                        detail = "lead_not_unique"
+                        # Avoid-list for the retry: the stored leads'
+                        # first sentences when the store is readable;
+                        # otherwise the reason code the gate returned
+                        # (a stubbed gate may return the leads text
+                        # directly — then it is used verbatim).
+                        openers = _stored_lead_openers()
+                        lead_avoid = ("\n".join(openers) if openers
+                                      else lead_stored)
+                    else:
+                        article = parsed
+                        title = title_candidate
+                        # Published body: the 4 parts with paragraph
+                        # breaks only — the labels stay in the gate
+                        # form above, never in what the reader sees.
+                        # Same possessive cleanup validate_longform
+                        # applies to its (labelled) return.
+                        body = re.sub(r'\$([A-Z]+)[\'"]?s\b', r'$\1',
+                                      _assemble_article_body(parsed))
+                        body = body.strip()
+                        body = _append_article_footer(
+                            body, token, pack["facts"])
+                        break
         audit_logger.info(
             f"VALIDATION_FAILED_LONGFORM|{symbol}|{category}|reason={last_reason}|attempt={attempt}")
         if attempt == 1:
+            if repair_field is not None:
+                # Field-targeted repair: ask for ONLY the failed
+                # field; the rest of the attempt-1 article (including
+                # its already-passing opening) is kept verbatim.
+                current_prompt = _build_field_repair_prompt(
+                    repair_field, repair_article, last_reason,
+                    token, pack)
+                repair_mode = True
+                continue
             # Length-preserving retry (VPS 28-29 Nov: "Fix ONLY that"
             # shrank the whole article — THESIS 44->25, 45->26,
             # 45->25 words on LAYER/DODO/TFUEL attempt 2, failing the
@@ -677,13 +1039,21 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
             # explicitly: attempt-1 BULL CASEs ran 22-29 words
             # against a 30-word minimum the prompt never stated.
             lo, hi = LONGFORM_TARGET_WORDS
-            current_prompt = (
+            retry_prompt = (
                 prompt + "\n\nYour previous reply failed validation: "
                 f"{detail}. Rewrite the FULL article at the SAME "
-                f"length — {lo}-{hi} words total, every section at "
-                "least 30 words (CONCLUSION at least 25) — fixing "
+                f"length — {lo}-{hi} words total, every part at "
+                "least 30 words (THE LAST WORD at least 25) — fixing "
                 "ONLY the named problem. Reply with the JSON object "
                 "again.")
+            if lead_avoid:
+                # Lead collision: the stored leads ride along as an
+                # avoid-list so the retry opens differently.
+                retry_prompt += (
+                    "\n\nDo not open like these recent article leads "
+                    "— write a different opening first sentence:\n"
+                    f"{lead_avoid}")
+            current_prompt = retry_prompt
     if article is None or body is None:
         audit_logger.info(
             f"REJECTED_LONGFORM|{symbol}|{category}|{last_reason}|gate={last_gate}")
@@ -691,15 +1061,26 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
 
     # Exactly-1 cashtag: the model may cite $SYMBOL in several
     # sections; keep the first, rewrite the rest as "the token". If
-    # it cited none, open THESIS with it (the old flow prepended it
-    # to the body the same way).
+    # it cited none, open the body with it.
     if f"${symbol}" not in body.upper():
-        body = body.replace("THESIS\n\n", f"THESIS\n\n${symbol} ", 1)
+        body = f"${symbol} " + body
     body = clean_redundant_symbol_references(body, symbol)
 
     if is_similar_to_recent(title + "\n\n" + body):
         print("  🔄 Long-form too similar to recent, skipping...")
         return None
+
+    # Lead recorded only for an article that actually publishes:
+    # a whole-article similarity skip above must not burn the lead.
+    if record_article_lead is not None:
+        record_article_lead(
+            title, _first_sentence(article.get("opening") or ""))
+
+    # Same rule for the metaphor: record the chosen one only on a
+    # published article, so a failed or skipped generation does not
+    # burn a rotation slot.
+    if allowed:
+        _record_metaphor_use(allowed[0])
 
     add_to_recent(title + "\n\n" + body)
 

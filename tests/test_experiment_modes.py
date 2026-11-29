@@ -154,6 +154,19 @@ def _pyr_longform_setup(monkeypatch, replies):
     monkeypatch.setattr(pg, "generate", fake_generate)
     monkeypatch.setattr(pg, "is_similar_to_recent", lambda c: False)
     monkeypatch.setattr(pg, "add_to_recent", lambda c: None)
+    # Gates are still the 7-part versions in this checkout (Worker A
+    # re-keys them); stub them so these tests exercise
+    # generate_longform's question gate, not the §6 gates. Same for
+    # the lead gate (Worker A's module has not landed yet).
+    monkeypatch.setattr(pg, "validate_longform",
+                        lambda t, c, symbol=None: (
+                            (True, c) if c else (False, "Empty content")))
+    monkeypatch.setattr(pg, "validate_article_json",
+                        lambda a, f, p: (True, None, None))
+    monkeypatch.setattr(pg, "lead_is_unique",
+                        lambda t, s, path=None: (True, None))
+    monkeypatch.setattr(pg, "record_article_lead",
+                        lambda t, s, path=None: None)
     return pg, token, snapshot, calls
 
 
@@ -161,39 +174,42 @@ def _good_article(question=False):
     import copy
     import json
 
-    with open("tests/fixtures/pyr_article_good.json") as f:
+    with open("tests/fixtures/pyr_chronicle_good.json") as f:
         article = json.load(f)
     if question:
         article = copy.deepcopy(article)
-        conclusion = article["conclusion"].rstrip()
-        assert conclusion.endswith(".")
-        article["conclusion"] = conclusion[:-1] + "?"
+        last = article["last_word"].rstrip()
+        assert last.endswith(".")
+        article["last_word"] = last[:-1] + "?"
     return article
 
 
-def test_longform_question_gate_retries_then_passes(monkeypatch):
+def test_longform_impression_gate_retries_then_passes(monkeypatch):
     import json
 
     pg, token, snapshot, calls = _pyr_longform_setup(
-        monkeypatch, [json.dumps(_good_article(question=False)),
-                      json.dumps(_good_article(question=True))])
+        monkeypatch, [json.dumps(_good_article(question=True)),
+                      json.dumps(_good_article(question=False))])
     result = pg.generate_longform(token, "LOSERS", {}, snapshot=snapshot,
                                   require_question=True)
     assert result is not None
     assert len(calls) == 2
-    assert "CONCLUSION must end with one specific discussion question" \
-        in calls[1]
-    # The first prompt already carries the question line.
-    assert "CONCLUSION must end with one specific discussion question" \
-        in calls[0]
+    # Attempt 1 ends with a question: the flipped require_question
+    # branch rejects it (validate_article_json is stubbed here, so
+    # this branch is the enforcement under test) and the retry
+    # carries the impression rule as its detail text.
+    assert "never a question" in calls[1]
+    # The first prompt already carries the impression line.
+    assert ("THE LAST WORD must close on a restrained observation or "
+            "impression ending with a period" in calls[0])
 
 
-def test_longform_question_gate_skips_after_second_failure(monkeypatch):
+def test_longform_impression_gate_skips_after_second_failure(monkeypatch):
     import json
 
     pg, token, snapshot, calls = _pyr_longform_setup(
-        monkeypatch, [json.dumps(_good_article(question=False)),
-                      json.dumps(_good_article(question=False))])
+        monkeypatch, [json.dumps(_good_article(question=True)),
+                      json.dumps(_good_article(question=True))])
     assert pg.generate_longform(token, "LOSERS", {}, snapshot=snapshot,
                                 require_question=True) is None
     assert len(calls) == 2
@@ -207,11 +223,15 @@ def test_longform_require_question_false_is_todays_behavior(monkeypatch):
     result = pg.generate_longform(token, "LOSERS", {}, snapshot=snapshot)
     assert result is not None
     assert len(calls) == 1
-    # No question line in the prompt when the flag is off.
+    # No question line in the prompt when the flag is off, and no
+    # impression line either — only the LAST WORD bullet states the
+    # no-question rule.
     assert "one specific discussion question" not in calls[0]
+    assert "must close on a restrained observation" not in calls[0]
+    assert "never a question" in calls[0]
 
 
-def test_build_longform_prompt_question_line_keeps_contracts():
+def test_build_longform_prompt_impression_line_keeps_contracts():
     from generators.post_generator import build_longform_prompt
 
     from tests.test_article_redesign import PYR_TOKEN
@@ -219,12 +239,13 @@ def test_build_longform_prompt_question_line_keeps_contracts():
     prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {},
                                    require_question=True)
     assert prompt.lower().count(
-        "conclusion must end with one specific discussion question") == 1
-    # A's contract: each section job stated once, each §3.1
-    # principle at most once — the added line repeats none of them.
+        "the last word must close on a restrained observation or "
+        "impression ending with a period") == 1
+    assert "one specific discussion question" not in prompt.lower()
+    # A's contract: each part job stated once, each §3.1 principle
+    # at most once — the added line repeats none of them.
     lowered = prompt.lower()
-    assert lowered.count("restate the stance and the single condition "
-                         "to watch") == 1
+    assert lowered.count("return to the tension the opening raised") == 1
     assert lowered.count("never invent") <= 1
 def test_pulse_headline_rule():
     from generators.quality_gate import validate_mode_post

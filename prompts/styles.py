@@ -360,6 +360,18 @@ EDITORIAL_FORBIDDEN = [
     "is evidence of what has happened, not proof of what must happen next",
     "that makes restraint",
     "a lack of analysis",
+    # Chronicles v2 (Worker B): the four v1-overused metaphors. The
+    # v1 prompt recommended them as "preferred devices" and every
+    # article reused them until they became a new template. Banned
+    # here so the text-path gate (validate_longform /
+    # has_editorial_violation) rejects any article that emits them;
+    # the prompt now offers only the arc's allowed metaphors instead
+    # (generators/metaphor_registry.py). Substring match, as today:
+    # "the tide" also catches "the tide beneath it".
+    "a passing wave",
+    "the tide",
+    "an unfinished chapter",
+    "movement versus conviction",
 ]
 
 # ========== ARTICLE REDESIGN — STANCE + VERB SCALE (spec §5.3) ==========

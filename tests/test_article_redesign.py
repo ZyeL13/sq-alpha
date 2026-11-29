@@ -204,24 +204,52 @@ def test_select_post_format_unchanged_via_with_reason():
 
 
 # ------------------------------------------------------- prompt contracts
-def test_build_longform_prompt_section_jobs_stated_once():
-    from generators.post_generator import build_longform_prompt
+def test_build_longform_prompt_part_jobs_stated_once():
+    from generators.post_generator import (
+        build_longform_prompt,
+        build_research_pack,
+    )
 
-    prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
-    # Each section's job (spec §3.2) appears exactly once.
+    # The pack is built from the snapshot, as generate_longform does
+    # — the token alone carries no BTC/volume-ratio fields, so a
+    # no-snapshot pack would classify the arc as "chronicle".
+    pack = build_research_pack(PYR_TOKEN, _pyr_snapshot(), "LOSERS",
+                               "anomaly")
+    prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {},
+                                   research_pack=pack)
+    # Each part's job (Chronicles 4-part contract) appears exactly once.
     jobs = [
-        "the stance, the single strongest reason",
-        "the tape as a path",
-        "market context",
-        "the strongest bull argument from the data",
-        "the mirror of BULL CASE",
-        "the only section that states limitations",
-        "restate the stance and the single condition to watch",
+        "the most meaningful or most unusual verified event",
+        "never a mechanical price, percentage, or volume summary",
+        "central tension",
+        "verified events in chronological order",
+        "the 24h-ago price",
+        "never manufacture a timeline",
+        "the strongest evidence-supported positive reading",
+        "the strongest evidence-supported cautious reading",
+        "no BULL or BEAR headings",
+        "never manufacture certainty",
+        "missing evidence never implies weakness",
+        "return to the tension the opening raised",
+        "convey what the evidence means without lecturing",
+        "leave the reader with one relevant thought",
+        "never as a report instruction",
+        "No new facts, no new numbers",
+        "Must end with terminal punctuation",
     ]
     for job in jobs:
         assert prompt.lower().count(job.lower()) == 1, job
-    # Each §3.1 principle appears once; the ~7x caution is gone.
+    # Each §3.1-style principle appears once; the ~7x caution is gone.
     lowered = prompt.lower()
+    principles = [
+        "every part must add information no earlier part stated",
+        "a limitation is stated once, in part iii or part iv only",
+        "separate fact, interpretation, speculation",
+        "the article argues the stance above",
+        "missing data is named specifically",
+    ]
+    for phrase in principles:
+        assert lowered.count(phrase) == 1, phrase
     for phrase in ("never invent", "no fabricated certainty",
                    "state the limits"):
         assert lowered.count(phrase) <= 1, phrase
@@ -230,27 +258,152 @@ def test_build_longform_prompt_section_jobs_stated_once():
     assert "RESEARCH PACK" in prompt
     assert '"stance": "BEARISH"' in prompt
     assert "COLLAPSES" in prompt
+    # Part bands: OPENING 80-120, CHRONICLE 150-220, CONFLICT 150-220,
+    # LAST WORD 60-90; total from config (Worker A re-keys 550-750
+    # to 450-700 — the prompt follows the config value).
+    from config import LONGFORM_TARGET_WORDS
+
+    lo, hi = LONGFORM_TARGET_WORDS
+    assert "THE OPENING (80-120 words" in prompt
+    assert "THE CHRONICLE (150-220 words" in prompt
+    assert "THE UNWRITTEN CONFLICT (150-220 words" in prompt
+    assert "THE LAST WORD (60-90 words" in prompt
+    assert f"PARTS — {lo}-{hi} words total" in prompt
+    # §5 language guidance, stated once. Chronicles v2: the four
+    # v1-overused devices are GONE from the prompt (they are banned
+    # phrases now, not preferred devices) — the prompt carries the
+    # code-chosen narrative frame and only the arc's allowed
+    # metaphors instead. PYR classifies fall-beyond-market, whose
+    # metaphors are the "sharp decline" set.
+    for device in ("the tide", "an unfinished chapter", "a passing wave",
+                   "the distance between movement and conviction",
+                   "movement versus conviction"):
+        assert lowered.count(device) == 0, device
+    assert "NARRATIVE FRAME" in prompt
+    assert "Arc: fall-beyond-market" in prompt
+    assert any(m in lowered for m in ("ruin", "erosion", "retreat"))
+    assert lowered.count("in the ever-evolving landscape") == 1
+    assert lowered.count("that distinction matters") == 1
+    assert lowered.count("it remains to be seen") == 1
+    # Per-part minimums stated explicitly.
+    assert "Every part MUST be at least 30 words" in prompt
+    assert "(THE LAST WORD at least 25)" in prompt
+    # No meta-sentence opener about the comparison itself.
+    assert ("never open a paragraph with a meta-sentence about the "
+            "comparison itself" in prompt)
+    # JSON schema line: exactly the 9 agreed keys, no old section keys.
+    import re
+
+    schema_line = next(
+        line for line in prompt.splitlines()
+        if line.startswith('{"title":'))
+    keys = re.findall(r'"(\w+)":', schema_line)
+    assert keys == ["title", "stance", "opening", "chronicle",
+                    "conflict", "last_word", "invalidation", "headline",
+                    "deck"]
+    assert "thesis" not in schema_line
+    assert "conclusion" not in schema_line
 
 
-def test_build_longform_prompt_absence_floor_and_meta_sentence():
+def test_build_longform_prompt_bans_gate_rejected_phrases_and_formats_numbers():
+    """Integration fix: the prompt must name the §3.3 phrases the text
+    gate rejects (a live PYR generation used "leaves room for" and
+    failed validate_longform), use normal sentence capitalization (the
+    old lowercase rule made a live generation read broken), and tell
+    the model to format numbers (a live generation dumped raw floats
+    like 0.6000000024000001). The short-form prompt keeps its own
+    lowercase rule — this test is long-form only."""
     from generators.post_generator import build_longform_prompt
 
     prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
-    # Absence: the spec's 6-word sentence ("No bullish case in these
-    # data.") fails the >= 8-word absence gate, so the prompt gives
-    # the canonical sentence PLUS a second one — 14 words, still
-    # starting with the canonical sentence, so both gates' startswith
-    # exemption still applies. Same mirror for BEAR.
-    assert ('"No bullish case in these data. Nothing in the pack '
-            'supports a bull read."' in prompt)
-    assert ('"No bearish case in these data. Nothing in the pack '
-            'supports a bear read."' in prompt)
-    assert 'Or the single sentence "No bullish case' not in prompt
-    # The 30-word section floor the prompt never stated (VPS 28-29
-    # Nov attempt-1 BULL CASEs ran 22-29 words against it).
-    assert "Every section MUST be at least 30 words" in prompt
-    assert "(CONCLUSION at least 25)" in prompt
-    # No meta-sentence opener about the comparison itself (VPS
-    # attempt-2 editorial rejections: "The distinction matters").
-    assert ("never open a paragraph with a meta-sentence about the "
-            "comparison itself" in prompt)
+    lowered = prompt.lower()
+    for phrase in ("leaves room for", "size is not explanation",
+                   "in plain terms", "that gap prevents",
+                   "neither can be asserted", "go beyond the evidence",
+                   "that makes restraint", "a lack of analysis"):
+        assert phrase in lowered, phrase
+    assert "use normal sentence capitalization throughout" in lowered
+    assert "lowercase everything" not in lowered
+    assert "never dump raw floats" in prompt
+    assert "round percentages to 1 decimal" in prompt
+
+
+def test_build_longform_prompt_progression_rule():
+    """Chronicles v2 (Worker C): the prompt must state the
+    anti-restatement rule in its own words — every paragraph moves
+    the story forward, never restating a fact with different
+    synonyms — so the model is told what the progression gate
+    enforces. It must not collide with the once-counted principle
+    above it."""
+    from generators.post_generator import build_longform_prompt
+
+    prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
+    lowered = prompt.lower()
+    assert ("every paragraph must move the story one step further, "
+            "never restate a fact with different synonyms") in lowered
+    assert lowered.count(
+        "every part must add information no earlier part stated") == 1
+
+
+def test_build_longform_prompt_headline_title_case():
+    """Chronicles v2 (Worker C): the prompt must state the headline
+    Title Case rule explicitly, naming the v1 SSV failure shape, so
+    the model does not emit another all-lowercase banner headline."""
+    from generators.post_generator import build_longform_prompt
+
+    prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
+    assert "Headline must be Title Case" in prompt
+    assert "surges at the range edge" in prompt
+
+
+def test_build_longform_prompt_names_range_width_basis():
+    """Chronicles v2 (Worker C): the prompt must state the true
+    basis of range_width_pct — (high - low) / current price — with
+    the SSV numbers as the worked example, so no article cites the
+    derived percent unexplained again (option (a))."""
+    from generators.post_generator import build_longform_prompt
+
+    prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
+    assert "(24h high - 24h low) / current price" in prompt
+    assert "35.3% range width" in prompt
+
+
+def test_build_longform_prompt_data_roles():
+    """Chronicles v2 (Worker C): the prompt must carry the data-roles
+    section — numbers enter by role (opening fact / baseline /
+    turning point / supporting evidence / unresolved evidence) — and
+    state that not every number must enter the narrative."""
+    from generators.post_generator import build_longform_prompt
+
+    prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
+    lowered = prompt.lower()
+    assert "data roles" in lowered
+    for role in ("opening fact", "baseline", "turning point",
+                 "supporting evidence", "unresolved evidence"):
+        assert role in lowered, role
+    assert "not every number must enter the narrative" in lowered
+    assert "the key metrics live in the record line" in lowered
+
+
+def test_build_longform_prompt_impression_line_on_last_word():
+    from generators.post_generator import build_longform_prompt
+
+    prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {},
+                                   require_question=True)
+    # Round 2, point 3: the question line is retired for long-form —
+    # the flag now reinforces the impression close instead.
+    lowered = prompt.lower()
+    assert lowered.count(
+        "the last word must close on a restrained observation or "
+        "impression ending with a period") == 1
+    assert "one specific discussion question" not in lowered
+    assert "never a question" in lowered
+    # The line repeats no part job and no §3.1 principle.
+    assert lowered.count("return to the tension the opening raised") == 1
+    assert lowered.count("never invent") <= 1
+    # Flag off: no impression line, but the LAST WORD bullet still
+    # states the no-question rule unconditionally.
+    plain = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
+    assert "one specific discussion question" not in plain
+    assert "must close on a restrained observation" not in plain.lower()
+    assert "never a question" in plain.lower()

@@ -229,6 +229,8 @@ def orch(monkeypatch, tmp_path):
     monkeypatch.setattr(orch, "render_card", fake_render)
     monkeypatch.setattr(orch, "build_snapshot", fake_snapshot)
     monkeypatch.setattr(orch, "get_format_counts", lambda: {"image": 0, "longform": 0})
+    # Rendering tests opt into visuals (default off since PIL retirement).
+    monkeypatch.setattr(orch, "VISUALS_ENABLED", True)
     return orch, calls
 
 

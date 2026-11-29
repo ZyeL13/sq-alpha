@@ -94,6 +94,8 @@ def test_schedule_winner_longform_csv_row(tmp_path, monkeypatch):
     monkeypatch.setattr(orch, "record_memory", lambda *a: None)
     monkeypatch.setattr(orch, "mark_posted", lambda *a, **k: None)
     monkeypatch.setattr(orch, "mark_news_used", lambda *a: None)
+    # Rendering test opts into visuals (default off since PIL retirement).
+    monkeypatch.setattr(orch, "VISUALS_ENABLED", True)
     monkeypatch.setattr(orch._banner, "select_banner_style",
                         lambda pack, article: "B")
 

@@ -63,6 +63,8 @@ def _stubs(monkeypatch):
                         lambda t: calls.get("snapshot", _snapshot(t)))
     monkeypatch.setattr(orch, "generate_post", _fake_generate)
     monkeypatch.setattr(orch, "generate_longform", _fake_longform)
+    # Rendering tests opt into visuals (default off since PIL retirement).
+    monkeypatch.setattr(orch, "VISUALS_ENABLED", True)
     return calls
 
 
@@ -378,9 +380,13 @@ _DAY2 = {"mode": "pulse",
          "visual": "sketchnote card"}
 
 
-def test_mode_deep_signal_forces_longform_with_question(monkeypatch, _stubs):
+def test_mode_deep_signal_forces_longform_with_impression_close(
+        monkeypatch, _stubs):
     # The format decision says "short"; the Day-1 plan overrides it
-    # to long-form, and generate_longform gets require_question=True.
+    # to long-form, and generate_longform gets require_question=True
+    # — which for long-form now demands an impression close, never a
+    # question (round 2, point 3; the flag's question meaning is
+    # retired, the plumbing is unchanged).
     _stubs["fmt"] = "short"
     _stubs["longform"] = ("Title Here", "Body " * 200)
     draft = orch.prepare_draft(_token(), "GAINERS", {}, mode="deep-signal",
