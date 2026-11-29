@@ -312,7 +312,7 @@ def test_generate_longform_headline_repair_keeps_opening(monkeypatch,
     assert "containing ONLY that field" in repair
     assert '"headline"' in repair
     assert "Rewrite the FULL article" not in repair
-    assert calls["max_tokens"] == [6000, 400]
+    assert calls["max_tokens"] == [6000, 2000]
     # The attempt-1 opening survives byte-identical; only the
     # headline changed.
     assert bad["opening"] in body
@@ -345,7 +345,7 @@ def test_generate_longform_opening_repair_keeps_headline(monkeypatch,
     assert "containing ONLY that field" in repair
     assert '"opening"' in repair
     assert "Rewrite the FULL article" not in repair
-    assert calls["max_tokens"] == [6000, 400]
+    assert calls["max_tokens"] == [6000, 2000]
     # The NEW opening is in the body; the mechanical one is gone;
     # headline, title and last word are the attempt-1 values.
     assert chronicle["opening"] in body
@@ -355,6 +355,60 @@ def test_generate_longform_opening_repair_keeps_headline(monkeypatch,
     assert pg.LAST_DRAFT_META["article"]["last_word"] == \
         chronicle["last_word"]
     assert title == chronicle["title"]
+
+
+def test_generate_longform_opening_repair_needs_more_than_400_tokens(
+        monkeypatch, chronicle):
+    """VOLT r3 (29 Nov): the opening field repair was cut by
+    finish_reason=length at LONGFORM_REPAIR_MAX_TOKENS=400 — Luna
+    spent all 400 completion tokens on reasoning (400, then 336)
+    before any content, so generate_longform returned None. The
+    stub models that: a repair call budgeted <=400 truncates, the
+    raised budget returns the full repaired opening. This test FAILS
+    on the old 400 budget (repair truncated -> None) and PASSES on
+    the new one."""
+    import json
+
+    from config import LONGFORM_REPAIR_MAX_TOKENS
+
+    assert LONGFORM_REPAIR_MAX_TOKENS > 400
+    bad = copy.deepcopy(chronicle)
+    bad["opening"] = _MECHANICAL_OPENING
+    pg, calls, _ = _setup(monkeypatch, [])
+    bad_json = json.dumps(bad)
+
+    def budget_aware(prompt, system_prompt=None, category=None,
+                     max_tokens=None, **kw):
+        # Records the call like _setup's stub, then answers
+        # budget-dependently: attempt 1 returns the bad article;
+        # the repair call truncates at <=400 (VOLT r3: Luna's
+        # reasoning eats the whole 400 before any content) and
+        # returns the full repaired opening at the raised budget.
+        calls["prompts"].append(prompt)
+        calls["max_tokens"].append(max_tokens)
+        if len(calls["prompts"]) == 1:
+            pg.llm.last_call_meta = {
+                "provider": "test", "model": "test-model",
+                "finish_reason": "stop"}
+            return bad_json
+        if max_tokens is not None and max_tokens <= 400:
+            pg.llm.last_call_meta = {
+                "provider": "test", "model": "test-model",
+                "finish_reason": "length"}
+            return '{"opening": "When $PYR fell, the session '
+        pg.llm.last_call_meta = {
+            "provider": "test", "model": "test-model",
+            "finish_reason": "stop"}
+        return json.dumps({"opening": chronicle["opening"]})
+
+    monkeypatch.setattr(pg, "generate", budget_aware)
+    result = pg.generate_longform(PYR_TOKEN, "LOSERS", {},
+                                  snapshot=_snapshot())
+    assert result is not None
+    _, body = result
+    assert calls["max_tokens"] == [6000, LONGFORM_REPAIR_MAX_TOKENS]
+    assert chronicle["opening"] in body
+    assert _MECHANICAL_OPENING not in body
 
 
 def test_generate_longform_unmapped_reason_keeps_full_rewrite(
@@ -428,7 +482,7 @@ def test_generate_longform_deck_repair_keeps_opening(monkeypatch,
     assert "containing ONLY that field" in repair
     assert '"deck"' in repair
     assert "Rewrite the FULL article" not in repair
-    assert calls["max_tokens"] == [6000, 400]
+    assert calls["max_tokens"] == [6000, 2000]
     assert bad["opening"] in body
     assert pg.LAST_DRAFT_META["article"]["deck"] == chronicle["deck"]
 
