@@ -20,7 +20,7 @@ from prompts.styles import (
 from config import LONGFORM_MAX_TOKENS, LONGFORM_TARGET_WORDS, PROMPT_VERSION
 from generators.json_validate import parse_json_reply, validate_article_json, validate_draft_json
 from generators.quality_gate import validate_post, validate_longform, is_similar_to_recent, clean_redundant_symbol_references, proofread_post, validate_mode_post
-from processors.draft_scoring import _token_numbers
+from processors.draft_scoring import _token_numbers, find_unmatched_numbers
 from storage.post_history import record_post as add_to_recent
 import logging_config
 import logging
@@ -527,12 +527,12 @@ PRINCIPLES (each applies once):
 - State a conclusion when the data supports it: the article argues the stance above.
 - Missing data is named specifically, from the MISSING list in the research pack — never "limited data" in the abstract.
 
-SECTIONS — {lo}-{hi} words total. Each section has one job; do that job and nothing else:
+SECTIONS — {lo}-{hi} words total. Each section has one job; do that job and nothing else. Every section MUST be at least 30 words (CONCLUSION at least 25) — count each section before replying; a shorter section fails validation:
 - THESIS (60-90 words, one paragraph): the stance, the single strongest reason, and the one number that matters most. No caveats, no meta-commentary.
 - WHAT HAPPENED (80-120 words): the tape as a path — where price sits in its 24h range, volume vs its 7-day average, BTC-relative performance. Numbers stated here are not repeated in later sections, except the headline number in THESIS.
 - WHY IT MATTERS (80-120 words): market context — what this move means vs normal behavior for this token, and who it matters to. The comparison is the new information, not the move.
-- BULL CASE (60-100 words): the strongest bull argument from the data, with its number. Or the single sentence "No bullish case in these data." and stop.
-- BEAR CASE (60-100 words): the mirror of BULL CASE, analysis first, at most one closing sentence of scope.
+- BULL CASE (60-100 words): the strongest bull argument from the data, with its number. Or the two sentences "No bullish case in these data. Nothing in the pack supports a bull read." and stop.
+- BEAR CASE (60-100 words): the mirror of BULL CASE, analysis first, at most one closing sentence of scope. Or the two sentences "No bearish case in these data. Nothing in the pack supports a bear read." and stop.
 - LIMITS AND INVALIDATION (60-90 words): the only section that states limitations. Each limitation once, named from the MISSING list. Plus one specific invalidation condition: a price level or a data point that would prove the read wrong.
 - CONCLUSION (40-70 words): restate the stance and the single condition to watch, in one line. No new claims, no new numbers, no fresh hedging. Must end with terminal punctuation.{question_line}
 
@@ -545,6 +545,7 @@ RULES:
 - $SYMBOL and all token tickers MUST be uppercase: $XRP not $xrp, $BTC not $btc
 - Volume format: use capital M, $106.0M not $106.0m
 - No first or second person: no "i", "we", "you".
+- State the comparison directly: never open a paragraph with a meta-sentence about the comparison itself.
 - Separate paragraphs with ONE blank line. Never write large text blocks.
 
 Reply with a single JSON object and nothing else:
@@ -669,9 +670,20 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
         audit_logger.info(
             f"VALIDATION_FAILED_LONGFORM|{symbol}|{category}|reason={last_reason}|attempt={attempt}")
         if attempt == 1:
+            # Length-preserving retry (VPS 28-29 Nov: "Fix ONLY that"
+            # shrank the whole article — THESIS 44->25, 45->26,
+            # 45->25 words on LAYER/DODO/TFUEL attempt 2, failing the
+            # 30-word minimum attempt 1 had passed). Name the floor
+            # explicitly: attempt-1 BULL CASEs ran 22-29 words
+            # against a 30-word minimum the prompt never stated.
+            lo, hi = LONGFORM_TARGET_WORDS
             current_prompt = (
                 prompt + "\n\nYour previous reply failed validation: "
-                f"{detail}. Fix ONLY that and reply with the JSON object again.")
+                f"{detail}. Rewrite the FULL article at the SAME "
+                f"length — {lo}-{hi} words total, every section at "
+                "least 30 words (CONCLUSION at least 25) — fixing "
+                "ONLY the named problem. Reply with the JSON object "
+                "again.")
     if article is None or body is None:
         audit_logger.info(
             f"REJECTED_LONGFORM|{symbol}|{category}|{last_reason}|gate={last_gate}")
@@ -863,6 +875,22 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
 
     content = clean_redundant_symbol_references(content, symbol)
     content = proofread_post(content, symbol)
+
+    # Safety net (Bug 1): proofread runs AFTER validation, so a
+    # cleaner that mangles a number would otherwise publish
+    # corrupted figures (29 Nov: "$1,292,$224.54"). Re-run the
+    # snapshot number check on the final text and skip the draft —
+    # exactly like a validation failure — if any unit-carrying
+    # number no longer matches the snapshot. No retry here: the
+    # corruption comes from the deterministic cleaner, so asking
+    # the LLM again would re-corrupt the same way; skipping is the
+    # correct branch of the retry/skip path.
+    unmatched = find_unmatched_numbers(content, numbers)
+    if unmatched:
+        audit_logger.info(
+            f"REJECTED|{symbol}|{category}|number_not_in_snapshot_after_proofread|{unmatched}")
+        print(f"  🚫 Post rejected after proofread: unmatched numbers {unmatched}")
+        return None
 
     # Ensure $SYMBOL present — but only add it if absent entirely.
     # Prepending when the ticker already sits mid-post would create

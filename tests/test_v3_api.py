@@ -470,7 +470,7 @@ def test_generate_longform_splits_title_and_uses_longform_budget(monkeypatch):
     assert out_body.count("$KITE") == 1
     assert "WHAT HAPPENED" in out_body
     assert "CONCLUSION" in out_body
-    assert seen["max_tokens"] == 3500
+    assert seen["max_tokens"] == 6000
     assert seen["output_format"] == "json"
     from prompts.rebate import REBATE_SYSTEM_CORE
     assert seen["system_prompt"] is REBATE_SYSTEM_CORE
@@ -513,7 +513,7 @@ def test_v3_config_constants():
     assert config.IMAGE_MAX_PER_DAY == 3
     assert config.V3_IMAGE_PROVIDER == "local"
     assert config.ARTICLE_MAX_CHARS == 6000
-    assert config.LONGFORM_MAX_TOKENS == 3500
+    assert config.LONGFORM_MAX_TOKENS == 6000
 
 
 def test_log_post_records_format(tmp_path, monkeypatch):

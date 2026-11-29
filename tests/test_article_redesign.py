@@ -230,3 +230,27 @@ def test_build_longform_prompt_section_jobs_stated_once():
     assert "RESEARCH PACK" in prompt
     assert '"stance": "BEARISH"' in prompt
     assert "COLLAPSES" in prompt
+
+
+def test_build_longform_prompt_absence_floor_and_meta_sentence():
+    from generators.post_generator import build_longform_prompt
+
+    prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
+    # Absence: the spec's 6-word sentence ("No bullish case in these
+    # data.") fails the >= 8-word absence gate, so the prompt gives
+    # the canonical sentence PLUS a second one — 14 words, still
+    # starting with the canonical sentence, so both gates' startswith
+    # exemption still applies. Same mirror for BEAR.
+    assert ('"No bullish case in these data. Nothing in the pack '
+            'supports a bull read."' in prompt)
+    assert ('"No bearish case in these data. Nothing in the pack '
+            'supports a bear read."' in prompt)
+    assert 'Or the single sentence "No bullish case' not in prompt
+    # The 30-word section floor the prompt never stated (VPS 28-29
+    # Nov attempt-1 BULL CASEs ran 22-29 words against it).
+    assert "Every section MUST be at least 30 words" in prompt
+    assert "(CONCLUSION at least 25)" in prompt
+    # No meta-sentence opener about the comparison itself (VPS
+    # attempt-2 editorial rejections: "The distinction matters").
+    assert ("never open a paragraph with a meta-sentence about the "
+            "comparison itself" in prompt)

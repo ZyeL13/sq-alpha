@@ -254,6 +254,10 @@ def proofread_post(content: str, symbol: str) -> str:
         next_char_pos = match.end()
         if next_char_pos < len(content) and content[next_char_pos].isalpha():
             return match.group(0)  # Biarkan saja (ini volume)
+        # Angka diikuti % adalah persentase, bukan harga — jangan
+        # beri $ (mis. +10.5885% harus tetap +10.5885%).
+        if next_char_pos < len(content) and content[next_char_pos] == '%':
+            return match.group(0)
         try:
             num = float(num_str)
             if num < 0.001:
@@ -264,9 +268,15 @@ def proofread_post(content: str, symbol: str) -> str:
                 return f"${num:.2f}"
         except:
             return match.group(0)
-    
-    # Cari angka dengan 4+ desimal, lewati yang sudah ada $ di depannya
-    content = re.sub(r'(?<!\$)(\d+\.\d{4,})', format_price, content)
+
+    # Cari angka dengan 4+ desimal, lewati yang sudah ada $ di depannya.
+    # Bug 1 (29 Nov): (?<!\$) saja tidak cukup — di dalam
+    # "$1,292,224.53505" substring "224.53505" didahului "," (bukan
+    # "$"), jadi ikut ter-format menjadi "$224.54" dan merusak angka
+    # ("$1,292,$224.54"). Lookbehind juga menolak "," dan digit, jadi
+    # grup digit yang merupakan bagian dari angka berkoma (atau dari
+    # angka yang lebih panjang) tidak pernah cocok.
+    content = re.sub(r'(?<![\$,0-9])(\d+\.\d{4,})', format_price, content)
     
     # 6. Jika tidak ada blank line, pecah berdasarkan kalimat
     if '\n\n' not in content:
