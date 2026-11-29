@@ -351,9 +351,13 @@ ARTICLE_MAX_CHARS = 6000  # probe-tunable; Square's 20013 limit is unpublished
 LONGFORM_MAX_TOKENS = 6000
 # Field-targeted repair (Chronicles): a retry that fixes ONE failed
 # JSON field needs only a short reply ({"<field>": "..."}), never a
-# full article — 400 tokens covers a headline/deck/opening with
-# margin, and keeps a repair call from eating a full-article budget.
-LONGFORM_REPAIR_MAX_TOKENS = 400
+# full article — but 400 was too small: the r3 VOLT re-test (29 Nov)
+# cut BOTH repair calls at finish_reason=length because Luna spent
+# 400, then 336, completion tokens on reasoning alone, before any
+# content. A full opening needs that reasoning + ~150-250 content
+# tokens, so 2000 gives ~4-5x headroom over the observed spend at
+# ~$0.001-0.003 per repair call; still a third of a full article.
+LONGFORM_REPAIR_MAX_TOKENS = 2000
 # Article prompt target (words) — Chronicles: 450-700, down from
 # the old inline 550-750 (the 4-part bands sum to 440-650, so the
 # total sits inside the prompt's own range).
