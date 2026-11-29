@@ -77,7 +77,13 @@ def experiment_active() -> bool:
 def experiment_post_count(csv_path=None) -> int:
     """How many experiment posts are already logged: rows in the
     posts CSV whose mode is one of the four experiment modes.
-    Missing file -> 0; malformed rows are skipped defensively."""
+    Missing file -> 0; malformed rows are skipped defensively.
+
+    The live file predates the experiment columns: its header is
+    the old 10-column one (no `mode` column) while new rows carry
+    the extra values positionally (mode is COLUMNS index 11). When
+    the header has no `mode` column, fall back to that positional
+    index so the rotation does not stick on Day 1."""
     path = csv_path or posts_csv.POSTS_CSV_PATH
     try:
         f = open(path, newline="")
@@ -86,13 +92,18 @@ def experiment_post_count(csv_path=None) -> int:
     count = 0
     with f:
         try:
-            reader = csv.DictReader(f)
+            reader = csv.reader(f)
+            header = next(reader, None)
+            if header is None:
+                return 0
+            if "mode" in header:
+                mode_idx = header.index("mode")
+            else:
+                # Old header: rows carry the new values positionally.
+                mode_idx = posts_csv.COLUMNS.index("mode")
             for row in reader:
-                try:
-                    if (row or {}).get("mode") in _EXPERIMENT_MODE_SET:
-                        count += 1
-                except (AttributeError, TypeError):
-                    continue
+                if len(row) > mode_idx and row[mode_idx] in _EXPERIMENT_MODE_SET:
+                    count += 1
         except (csv.Error, OSError):
             pass
     return count

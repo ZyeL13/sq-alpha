@@ -341,7 +341,14 @@ ARTICLE_MAX_CHARS = 6000  # probe-tunable; Square's 20013 limit is unpublished
 # of the same max_tokens, so the short-form 1800 would starve a
 # 600-900-word article; watch finish_reason=length, fall back to
 # short text when the article fails validation.
-LONGFORM_MAX_TOKENS = 3500
+# Raised 3500 -> 6000 (29 Nov): the VPS 28-29 Nov truncated replies
+# were cut at 263-433 words (~350-580 content tokens) while a
+# passing 583-word article needs ~835 tokens — ~2,900 tokens of the
+# budget went to non-content (reasoning) tokens, so a good article
+# needs ~3,750 in total, just over 3500. 6000 covers the article +
+# the observed hidden consumption with ~2,250 margin; the "500 words
+# max" retry stays as the fallback if a provider still truncates.
+LONGFORM_MAX_TOKENS = 6000
 # Article prompt target (words) — spec §3.2: 550-750, down from the
 # old inline 600-900 (which could exceed the poster cap by design).
 LONGFORM_TARGET_WORDS = (550, 750)

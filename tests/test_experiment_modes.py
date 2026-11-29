@@ -431,6 +431,55 @@ def test_rotation_malformed_rows_skipped(tmp_path, _window):
     assert plan["mode"] == "contrarian"  # index 2 -> Day 3
 
 
+def test_rotation_old_header_positional_count(tmp_path, _window):
+    # Bug 2: the live posts.csv still has the OLD 10-column header
+    # (no `mode` column) while new rows carry the experiment values
+    # positionally (mode at COLUMNS index 11). The count must read
+    # those rows or the rotation sticks on Day 1 forever.
+    import storage.posts_csv as posts_csv
+
+    path = str(tmp_path / "posts.csv")
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(posts_csv.COLUMNS[:10])  # old header
+        for symbol, mode in (("TFUEL", "deep-signal"),
+                             ("SOPH", "deep-signal")):
+            row = [""] * len(posts_csv.COLUMNS)
+            row[0] = "2026-11-28 08:02:05"
+            row[1] = symbol
+            row[10] = "image" if symbol == "TFUEL" else "short"
+            row[11] = mode
+            writer.writerow(row)
+        # A plain old row (10 fields, no experiment values).
+        writer.writerow(["2026-11-27 19:41:25", "HBAR", "smug", "none",
+                         "81", "gpt-6-luna", "coarena_luna", "json-v1",
+                         "", ""])
+    assert exp.experiment_post_count(path) == 2
+    plan = exp.current_day_plan(path)
+    assert plan["mode"] == "contrarian"  # index 2 -> Day 3
+
+
+def test_rotation_old_header_ignores_non_experiment_modes(tmp_path, _window):
+    import storage.posts_csv as posts_csv
+
+    path = str(tmp_path / "posts.csv")
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(posts_csv.COLUMNS[:10])  # old header
+        row = [""] * len(posts_csv.COLUMNS)
+        row[1] = "AAA"
+        row[11] = "bogus"  # positional value, not an experiment mode
+        writer.writerow(row)
+        row = [""] * len(posts_csv.COLUMNS)
+        row[1] = "BBB"
+        row[11] = "pulse"
+        writer.writerow(row)
+        # A short row (fewer fields than the mode index): skipped.
+        writer.writerow(["this", "is", "a", "short", "row"])
+    assert exp.experiment_post_count(path) == 1
+    assert exp.current_day_plan(path)["mode"] == "pulse"
+
+
 # ------------------------------------------- experiment-log columns
 def test_schedule_winner_writes_experiment_columns(tmp_path, monkeypatch):
     import csv

@@ -239,6 +239,47 @@ def test_unmatched_numbers_helper_direct(pack):
         "fell 48.8%", numbers) == []
 
 
+def test_gate2_matches_derived_percents_from_vps_failures():
+    """Gate 2 must accept the derived percents the prompt invites.
+
+    VPS 28-29 Nov, attempt-2 articles that passed 6b and died at
+    gate 2 (verbatim shapes from the VPS LLM cache): SAGA "81.8%
+    up the 24-hour range" (range_position 0.818), ANIME "44.1% up
+    from the low" (0.441), RIF "a 16.0% premium to the seven-day
+    average" (volume_ratio 1.16). Before the fix all three were
+    number_not_in_snapshot; the snapshot has no such percent key.
+    """
+    from generators.json_validate import _article_numbers
+
+    saga = _article_numbers({"range_position": 0.818, "change_24h": 8.645})
+    assert _find_unmatched_article_numbers(
+        "price sits 81.8% up the 24-hour range", saga) == []
+    anime = _article_numbers({"range_position": 0.441, "change_24h": 4.96})
+    assert _find_unmatched_article_numbers(
+        "roughly 44.1% up from the low", anime) == []
+    rif = _article_numbers({"volume_ratio": 1.16, "change_24h": -18.789})
+    assert _find_unmatched_article_numbers(
+        "a 16.0% premium to the seven-day average", rif) == []
+    # A genuinely wrong derived percent still fails gate 2.
+    wrong_pos = _article_numbers(
+        {"range_position": 0.5, "change_24h": 8.645})
+    assert "81.8%" in _find_unmatched_article_numbers(
+        "price sits 81.8% up the range", wrong_pos)
+    wrong_vol = _article_numbers(
+        {"volume_ratio": 2.0, "change_24h": -18.789})
+    assert "16.0%" in _find_unmatched_article_numbers(
+        "a 16.0% premium to the seven-day average", wrong_vol)
+
+
+def test_gate2_range_position_percent_in_full_article(good, pack):
+    """End to end: the good article plus a range-position percent
+    still passes all gates (PYR pack range_position 0.0714)."""
+    ok = copy.deepcopy(good)
+    ok["what_happened"] = ok["what_happened"] + (
+        " The token sits 7.1% up its 24-hour range.")
+    assert validate_article_json(ok, pack["facts"], pack) == (True, None, None)
+
+
 # ------------------------------------------------------- causal claims
 def test_causal_claim_without_catalyst_fails(good, pack):
     bad = copy.deepcopy(good)
@@ -306,6 +347,40 @@ def test_headline_too_long_fails_gate_5(good, pack):
     assert validate_article_json(bad, pack["facts"], pack)[2] == "5"
 
 
+def test_two_sentence_absence_passes_both_gates(good, pack):
+    """The prompted absence form passes; the bare sentence does not.
+
+    AT, VPS 28 Nov: bull_case "No bullish case in these data."
+    (6 words) failed "BULL CASE too short" — the text gate demands
+    >= 8 words for an absence section. The two-sentence form
+    (14 words, same opening) passes validate_longform AND the JSON
+    gate-4 absence exemption. The bare sentence exposes the
+    contradiction: the JSON gate would exempt it (gate 4 passes)
+    while the text gate rejects it.
+    """
+    from generators.post_generator import _assemble_article_body
+    from generators.quality_gate import validate_longform
+
+    absent = copy.deepcopy(good)
+    absent["bull_case"] = ("No bullish case in these data. Nothing in "
+                           "the pack supports a bull read.")
+    assert len(absent["bull_case"].split()) == 14
+    body = _assemble_article_body(absent)
+    valid, _ = validate_longform(absent["title"], body, symbol="PYR")
+    assert valid is True
+    assert validate_article_json(absent, pack["facts"], pack) == (True, None, None)
+
+    bare = copy.deepcopy(good)
+    bare["bull_case"] = "No bullish case in these data."
+    assert len(bare["bull_case"].split()) == 6
+    body_bare = _assemble_article_body(bare)
+    valid_bare, reason_bare = validate_longform(
+        bare["title"], body_bare, symbol="PYR")
+    assert valid_bare is False
+    assert reason_bare == "BULL CASE too short"
+    assert _gate_differentiation(bare) is None
+
+
 # ------------------------------------------------------- §6.6a length retry
 def test_generate_longform_retries_on_finish_reason_length(monkeypatch, good):
     import json
@@ -327,12 +402,13 @@ def test_generate_longform_retries_on_finish_reason_length(monkeypatch, good):
     snapshot = CardSnapshot(
         token=dict(token, btc_change_24h=-1.7), closes=closes,
         volume_7d_avg=833333.33, btc_change=-1.7)
-    calls = {"n": 0, "prompts": []}
+    calls = {"n": 0, "prompts": [], "max_tokens": []}
 
     def fake_generate(prompt, system_prompt=None, category=None,
                       max_tokens=None, **kw):
         calls["n"] += 1
         calls["prompts"].append(prompt)
+        calls["max_tokens"].append(max_tokens)
         # First reply is cut by length even though it parses; the
         # second completes.
         pg.llm.last_call_meta = {
@@ -348,3 +424,64 @@ def test_generate_longform_retries_on_finish_reason_length(monkeypatch, good):
     assert result is not None
     assert calls["n"] == 2
     assert "500 words max" in calls["prompts"][1]
+    # The long-form call carries the raised budget (3500 -> 6000,
+    # 29 Nov: truncated VPS replies prove 3500 is just short).
+    assert calls["max_tokens"] == [6000, 6000]
+
+
+def test_generate_longform_retry_keeps_full_length(monkeypatch, good):
+    """A BULL CASE failure retries at the SAME length, naming the floor.
+
+    VPS 28-29 Nov shape: attempt 1 is a SAGA-style article whose
+    BULL CASE runs 24 words (under the 30-word minimum); attempt 2
+    is the full good article. The old "Fix ONLY that" retry shrank
+    the whole article on LAYER/DODO/TFUEL (THESIS 44->25 words),
+    failing a minimum attempt 1 had passed — so the retry must
+    demand the full length and name the 30-word floor.
+    """
+    import json
+
+    import generators.post_generator as pg
+
+    token = {"symbol": "PYR", "price": 0.0210, "price_change_percent": -48.8,
+             "high_24h": 0.0470, "low_24h": 0.0190,
+             "volume_24h": 500_000, "range_position": 0.07}
+    from schedulers.snapshot import CardSnapshot
+
+    closes = [
+        0.0408, 0.0420, 0.0445, 0.0470, 0.0455, 0.0430, 0.0410, 0.0390,
+        0.0375, 0.0360, 0.0340, 0.0325, 0.0310, 0.0295, 0.0280, 0.0265,
+        0.0250, 0.0235, 0.0220, 0.0215, 0.0190, 0.0195, 0.0205, 0.0210,
+    ]
+    snapshot = CardSnapshot(
+        token=dict(token, btc_change_24h=-1.7), closes=closes,
+        volume_7d_avg=833333.33, btc_change=-1.7)
+    short_bull = copy.deepcopy(good)
+    short_bull["bull_case"] = (
+        "The volume ratio of 2.495 signals heightened interest that "
+        "often precedes further upside, implying that current demand "
+        "could sustain the recent price appreciation well.")
+    assert len(short_bull["bull_case"].split()) == 24
+    calls = {"n": 0, "prompts": []}
+
+    def fake_generate(prompt, system_prompt=None, category=None,
+                      max_tokens=None, **kw):
+        calls["n"] += 1
+        calls["prompts"].append(prompt)
+        pg.llm.last_call_meta = {
+            "provider": "test", "model": "test-model",
+            "finish_reason": "stop"}
+        return json.dumps(short_bull if calls["n"] == 1 else good)
+
+    monkeypatch.setattr(pg, "generate", fake_generate)
+    monkeypatch.setattr(pg, "is_similar_to_recent", lambda c: False)
+    monkeypatch.setattr(pg, "add_to_recent", lambda c: None)
+
+    result = pg.generate_longform(token, "LOSERS", {}, snapshot=snapshot)
+    assert result is not None
+    assert calls["n"] == 2
+    retry = calls["prompts"][1]
+    assert "BULL CASE too short" in retry
+    assert "SAME length" in retry
+    assert "at least 30 words" in retry
+    assert "550-750 words total" in retry

@@ -260,6 +260,24 @@ def _article_numbers(snapshot_dict: dict) -> dict:
     _put("session_low", d.get("session_low"))
     _put("session_high", d.get("session_high"))
     _put("volume_ratio", d.get("volume_ratio"))
+    # Derived percents the article may cite (VPS 28-29 Nov: gate 2
+    # rejected "81.8% up the range" / "44.1% up from the low" — the
+    # range position as a percent — and "16.0% premium to the
+    # seven-day average" — (volume_ratio - 1) as a percent. Both are
+    # computed from snapshot numbers the prompt invites the model to
+    # state, so they are matchable citations, like price_24h_ago.)
+    try:
+        rp = float(d.get("range_position"))
+    except (TypeError, ValueError):
+        rp = None
+    if rp is not None:
+        _put("range_position_pct", rp * 100 if rp <= 1 else rp)
+    try:
+        vr = float(d.get("volume_ratio"))
+    except (TypeError, ValueError):
+        vr = None
+    if vr is not None:
+        _put("volume_premium_pct", (vr - 1) * 100)
     return numbers
 
 
@@ -277,7 +295,8 @@ def _find_unmatched_article_numbers(content: str, numbers: dict) -> list:
     numbers = numbers or {}
     unmatched = []
     seen = set()
-    pct_keys = ("change", "btc_change", "btc_relative", "range_width_pct")
+    pct_keys = ("change", "btc_change", "btc_relative", "range_width_pct",
+                "range_position_pct", "volume_premium_pct")
     dollar_keys = ("price", "high", "low", "volume", "volume_7d_avg",
                    "price_24h_ago", "session_low", "session_high")
 
