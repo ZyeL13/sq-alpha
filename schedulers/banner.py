@@ -29,6 +29,7 @@ from datetime import datetime
 
 import logging_config
 from config import ARTICLE_BANNER_STYLE, CACHE_DIR, WIB
+from generators.chronicles_identity import NAME as CHRONICLES_NAME
 from prompts.styles import derive_stance, verb_for_change
 from schedulers.card_renderer import (
     BG,
@@ -338,9 +339,14 @@ def _draw_stance_chip(draw, xy, stance: str, accent: str):
 
 
 def _draw_brand_row(draw, date_text: str):
-    """ZYEL / MARKET INTELLIGENCE + date, on every style."""
+    """Chronicles identity name + date, on every style.
+
+    The brand text is the identity NAME in caps (416px at 22pt
+    bold, vs 370px for the old "ZYEL / MARKET INTELLIGENCE") —
+    a string change only, no layout work: it still clears the
+    right-aligned date by a wide margin."""
     font_brand = _load_font(True, 22)
-    draw.text((_MARGIN, 34), "ZYEL / MARKET INTELLIGENCE",
+    draw.text((_MARGIN, 34), CHRONICLES_NAME.upper(),
               fill=TEXT, font=font_brand)
     font_date = _load_font(False, 20)
     draw.text((_RIGHT - draw.textlength(date_text, font=font_date), 36),

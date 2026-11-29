@@ -70,23 +70,13 @@ LONGFORM_MAX_TITLE_CHARS = 200
 LONGFORM_MIN_SECTION_WORDS = 30
 LONGFORM_MIN_CONCLUSION_WORDS = 25
 LONGFORM_MAX_HEADLINE_CHARS = 90
-# The 7 article section labels, in order (spec §3.2). Shared by the
+# The 4 article part labels, in order (Chronicles). Shared by the
 # text-path completeness check here and the JSON validator.
 LONGFORM_SECTIONS = (
-    "THESIS",
-    "WHAT HAPPENED",
-    "WHY IT MATTERS",
-    "BULL CASE",
-    "BEAR CASE",
-    "LIMITS AND INVALIDATION",
-    "CONCLUSION",
-)
-# One-sentence absence allowed for BULL/BEAR (spec §3.2): the case
-# may be absent, but only as a single short sentence, never a
-# three-paragraph apology.
-LONGFORM_ABSENCE_SENTENCES = (
-    "no bullish case in these data.",
-    "no bearish case in these data.",
+    "THE OPENING",
+    "THE CHRONICLE",
+    "THE UNWRITTEN CONFLICT",
+    "THE LAST WORD",
 )
 
 
@@ -109,6 +99,61 @@ def split_longform_sections(content: str) -> dict:
 
 def _section_word_count(text: str) -> int:
     return len((text or "").split())
+
+
+# The killed opening skeleton (Chronicles): an opening that leads
+# with the tape summary instead of the tension — $SYMBOL + a move +
+# a price/volume figure, or a first sentence that IS a
+# price/percentage/volume summary. The prompt forbids it ("never a
+# mechanical price, percentage, or volume summary"); this gate
+# catches the shape when the model writes it anyway. A literary
+# opening leads with the tension, not the tape, so a first sentence
+# that only names the move and its numbers is mechanical even when
+# it does not start with the cashtag.
+_MECHANICAL_MOVE_RE = re.compile(
+    r"\b(?:fell|rose|dropped|climbed|collapsed|surged|plunged|soared|"
+    r"slid|gained|lost|tumbled|jumped|halved|doubled|declined|advanced|"
+    r"retreated|sank|rallied|slumped|edged|moved|collapse|crash|rally|"
+    r"slide|drop|gain|loss|fall|rise|climb|jump|surge|plunge|tumble|"
+    r"down|up)\b",
+    re.IGNORECASE)
+_MECHANICAL_FIGURE_RE = re.compile(
+    r"\$\s*[\d,]+(?:\.\d+)?|\d[\d,]*\.?\d*\s*%|\d[\d,]*\.?\d*\s*x\b",
+    re.IGNORECASE)
+_MECHANICAL_VOLUME_RE = re.compile(r"\bvolume\b", re.IGNORECASE)
+
+
+def _first_sentence(text: str) -> str:
+    stripped = (text or "").strip()
+    if not stripped:
+        return ""
+    parts = re.split(r"(?<=[.!?])\s+", stripped)
+    return parts[0] if parts else stripped
+
+
+def is_mechanical_opening(opening: str, symbol: str = None) -> bool:
+    """True when the opening is the killed skeleton: it opens with
+    $SYMBOL + an up/down move + a price/volume summary, or its
+    first sentence is a price/percentage/volume summary."""
+    text = (opening or "").strip()
+    if not text:
+        return False
+    first = _first_sentence(text)
+    has_move = bool(_MECHANICAL_MOVE_RE.search(first))
+    has_figure = bool(_MECHANICAL_FIGURE_RE.search(first))
+    has_volume = bool(_MECHANICAL_VOLUME_RE.search(first))
+    # Killed skeleton: $SYMBOL first, then a move and a price or
+    # volume figure in the same opening sentence.
+    if symbol and text.lower().startswith(f"${symbol.lower()}"):
+        if has_move and (has_figure or has_volume):
+            return True
+    # Price/percentage/volume summary as the first sentence: a move
+    # with a figure, or a volume figure.
+    if has_move and has_figure:
+        return True
+    if has_volume and has_figure:
+        return True
+    return False
 
 
 def _has_leak_patterns(content: str, patterns) -> bool:
@@ -375,28 +420,21 @@ def validate_longform(title: str, content: str, symbol: str = None) -> tuple[boo
         return False, "Double symbol detected"
 
     # Section completeness (article redesign §6.4/§6.6b, text path):
-    # all 7 labels present, each section meets its word minimum
-    # (CONCLUSION >= 25, BULL/BEAR may be the 1-sentence absence),
-    # and CONCLUSION ends with terminal punctuation — a cut article
-    # must never pass this gate.
+    # all 4 labels present, each part meets its word minimum
+    # (THE LAST WORD >= 25, the others >= 30), and THE LAST WORD
+    # ends with terminal punctuation — a cut article must never pass
+    # this gate.
     sections = split_longform_sections(content)
     for label in LONGFORM_SECTIONS:
         text = sections.get(label, "")
         words = _section_word_count(text)
         if not text:
             return False, f"Missing section: {label}"
-        if label == "CONCLUSION":
+        if label == "THE LAST WORD":
             if words < LONGFORM_MIN_CONCLUSION_WORDS:
-                return False, "CONCLUSION too short"
+                return False, "THE LAST WORD too short"
             if not text.rstrip().endswith((".", "!", "?")):
-                return False, "CONCLUSION incomplete"
-        elif label in ("BULL CASE", "BEAR CASE"):
-            lowered = text.strip().lower()
-            if any(lowered.startswith(s) for s in LONGFORM_ABSENCE_SENTENCES):
-                if words < 8:
-                    return False, f"{label} too short"
-            elif words < LONGFORM_MIN_SECTION_WORDS:
-                return False, f"{label} too short"
+                return False, "THE LAST WORD incomplete"
         elif words < LONGFORM_MIN_SECTION_WORDS:
             return False, f"{label} too short"
 

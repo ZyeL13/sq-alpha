@@ -161,6 +161,8 @@ def test_finalize_draft_passes_reaction_to_render(monkeypatch):
         return "/tmp/fake_card.png"
 
     monkeypatch.setattr(orch, "render_card", _fake_render)
+    # Rendering test opts into visuals (default off since PIL retirement).
+    monkeypatch.setattr(orch, "VISUALS_ENABLED", True)
     draft = orch.Draft(
         content="$NOVA jumped +18.4% on heavy volume. Does the tape stay loud?",
         fmt="image", title=None, token=_token(), category="GAINERS",
@@ -183,6 +185,8 @@ def test_finalize_draft_without_reaction_passes_none(monkeypatch):
         return "/tmp/fake_card.png"
 
     monkeypatch.setattr(orch, "render_card", _fake_render)
+    # Rendering test opts into visuals (default off since PIL retirement).
+    monkeypatch.setattr(orch, "VISUALS_ENABLED", True)
     draft = orch.Draft(
         content="$NOVA jumped +18.4% on heavy volume. Does the tape stay loud?",
         fmt="image", title=None, token=_token(), category="GAINERS",

@@ -50,6 +50,7 @@ from config import (
     SCHEDULE_BUFFER_MAX,
     ABSTAIN_THRESHOLD,
     PROMPT_VERSION,
+    VISUALS_ENABLED,
 )
 from schedulers.timing import (
     clamp_to_experiment_window,
@@ -566,6 +567,19 @@ def finalize_draft(draft):
     content, fmt, title = draft.content, draft.fmt, draft.title
     symbol = draft.token.get("symbol", "?")
     image_paths = None
+    if not VISUALS_ENABLED:
+        # PIL retired (29 Nov 2026, zyel: "Pensiun total, tanpa PIL"):
+        # no bot-generated visuals at all. Short-form publishes
+        # text-only (same as the render-failure fallback) and
+        # long-form publishes cover-less (same as the cover-failure
+        # fallback). The day plan's visual is ignored at render
+        # time, so banner/chart arms both publish cleanly.
+        if fmt == "image":
+            audit_logger.info(f"VISUALS_DISABLED|{symbol}|image_to_text")
+            fmt = "short"
+        elif fmt == "longform":
+            audit_logger.info(f"VISUALS_DISABLED|{symbol}|coverless")
+        return content, fmt, title, None
     if fmt == "image":
         if (draft.visual or None) == "banner":
             # Experiment visual switch: the day plan asked for a

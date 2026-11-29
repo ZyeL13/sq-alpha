@@ -10,10 +10,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def test_dry_run_pool_exits_zero_and_names_a_winner(tmp_path):
     out = tmp_path / "pool-dry-run"
+    # The dry-run renders cards, so it opts into visuals explicitly
+    # (default off since PIL retirement).
     proc = subprocess.run(
         [sys.executable, "scripts/dry_run_pool.py",
          "--out", str(out), "--pool-size", "5"],
-        cwd=ROOT, capture_output=True, text=True, timeout=120)
+        cwd=ROOT, capture_output=True, text=True, timeout=120,
+        env={**os.environ, "VISUALS_ENABLED": "true"})
     assert proc.returncode == 0, proc.stderr[-2000:]
     assert "DRY RUN" in proc.stdout
     assert "WINNER: $NOVA" in proc.stdout

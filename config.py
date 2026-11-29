@@ -349,12 +349,30 @@ ARTICLE_MAX_CHARS = 6000  # probe-tunable; Square's 20013 limit is unpublished
 # the observed hidden consumption with ~2,250 margin; the "500 words
 # max" retry stays as the fallback if a provider still truncates.
 LONGFORM_MAX_TOKENS = 6000
-# Article prompt target (words) — spec §3.2: 550-750, down from the
-# old inline 600-900 (which could exceed the poster cap by design).
-LONGFORM_TARGET_WORDS = (550, 750)
+# Field-targeted repair (Chronicles): a retry that fixes ONE failed
+# JSON field needs only a short reply ({"<field>": "..."}), never a
+# full article — 400 tokens covers a headline/deck/opening with
+# margin, and keeps a repair call from eating a full-article budget.
+LONGFORM_REPAIR_MAX_TOKENS = 400
+# Article prompt target (words) — Chronicles: 450-700, down from
+# the old inline 550-750 (the 4-part bands sum to 440-650, so the
+# total sits inside the prompt's own range).
+LONGFORM_TARGET_WORDS = (450, 700)
 # Banner style override for articles ("AUTO" = deterministic pick;
 # worker B reads this). Default AUTO.
 ARTICLE_BANNER_STYLE = os.environ.get("ARTICLE_BANNER_STYLE", "AUTO")
+
+# ========== VISUALS (PIL retirement) ==========
+# Kill switch: VISUALS_ENABLED=false (default) retires ALL
+# bot-generated visuals — article banners, sketchnote/reaction
+# cards, annotated charts. finalize_draft publishes short-form
+# as text-only and long-form cover-less; zyel adds his Nano
+# Banana avatar image by manual edit in the Binance app.
+# Set VISUALS_ENABLED=true to restore pre-retirement rendering.
+# Read at import; a .env change needs a container restart
+# (docker compose up -d, no rebuild).
+VISUALS_ENABLED = os.getenv("VISUALS_ENABLED", "false").strip().lower() not in (
+    "false", "0", "no", "off")
 
 # Step 1 experiment variable (spec §1.8): stamped into logs/posts.csv
 # so each row joins to its experiment row in docs/experiments.md.

@@ -217,7 +217,15 @@ def main() -> None:
             print("\n  -> generate_longform returned nothing (see audit log)")
         else:
             title, body = result
-            valid, checked = validate_longform(title, body, symbol=token["symbol"])
+            # The published body carries no section labels (v2);
+            # the text gate still validates the labelled form,
+            # rebuilt from the stashed article JSON.
+            from generators.post_generator import (
+                LAST_DRAFT_META, _assemble_labelled_body)
+            gate_body = _assemble_labelled_body(
+                LAST_DRAFT_META["article"])
+            valid, checked = validate_longform(
+                title, gate_body, symbol=token["symbol"])
             print(f"\n--- GENERATED ARTICLE: gate={'PASS' if valid else 'REJECT: ' + checked} ---")
             print(f"TITLE: {title}")
             print("-" * 60)
