@@ -358,6 +358,19 @@ LONGFORM_MAX_TOKENS = 6000
 # tokens, so 2000 gives ~4-5x headroom over the observed spend at
 # ~$0.001-0.003 per repair call; still a third of a full article.
 LONGFORM_REPAIR_MAX_TOKENS = 2000
+# Short-form budget for the long experiment formats (contrarian /
+# onchain, generate_post). The 5-field JSON
+# (event/fact/interpretation/angle/post) carries a 150-300-word
+# (contrarian) or 120-250-word (onchain) post — ~500-700 content
+# tokens — but Luna spends completion tokens on reasoning first,
+# so 1200 truncated the reply mid-object on Day 3 (30 Nov): 32 of
+# 87 cached VPS responses cut -> 64x json_invalid, zero valid
+# drafts in 138 attempts. 2000 mirrors the long-form repair
+# budget (400 -> 2000, same reasoning-starvation cause) and
+# leaves ~2-3x headroom over the observed reasoning spend.
+# Pulse (40-90 words) stays at the inline 1200 — it validates
+# fine there.
+SHORTFORM_LONG_FORMAT_MAX_TOKENS = 2000
 # Article prompt target (words) — Chronicles: 450-700, down from
 # the old inline 550-750 (the 4-part bands sum to 440-650, so the
 # total sits inside the prompt's own range).

@@ -18,7 +18,8 @@ from prompts.styles import (
     verb_for_change,
 )
 from config import (LONGFORM_MAX_TOKENS, LONGFORM_REPAIR_MAX_TOKENS,
-                    LONGFORM_TARGET_WORDS, PROMPT_VERSION)
+                    LONGFORM_TARGET_WORDS, PROMPT_VERSION,
+                    SHORTFORM_LONG_FORMAT_MAX_TOKENS)
 from generators.json_validate import (ARTICLE_FIELDS, parse_json_reply,
                                       validate_article_json,
                                       validate_draft_json)
@@ -194,7 +195,16 @@ MODE_INSTRUCTIONS = {
     "contrarian": (
         "MODE: Contrarian View — take a position the consensus would argue with, and show the evidence.\n"
         "State what everyone believes in one sentence, fairly stated; give 2-3 checkable facts "
-        "from the SNAPSHOT; state the author's stance; and state what would prove the author wrong."),
+        "from the SNAPSHOT; state the author's stance; and state what would prove the author wrong.\n"
+        "NUMBERS RULE (contrarian): every number in the post must be copied verbatim from the "
+        "SNAPSHOT — never compute a new one. Never subtract the token's change from the BTC "
+        "change to state a gap, never restate the volume ratio as a percent (the ratio stays as "
+        "a multiple, never a %), never state the 7-day average volume as a $ figure (only the "
+        "ratio is citable), and never invent a threshold level or price. State what would prove "
+        "the author wrong in words only, with no numbers at all — e.g. \"the read is wrong if "
+        "volume returns to its weekly average\" or \"unless the gap widens on stronger volume\". "
+        "The closing question may carry a number only if it is copied verbatim from the "
+        "SNAPSHOT; otherwise ask a choice or a falsifiable claim with no number in it."),
     "onchain": (
         "MODE: On-chain Watch — numbers first, narrative second.\n"
         "Lead with one metric + its source + timeframe, say what changed vs the previous reading, "
@@ -1191,10 +1201,18 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
     post = None
     last_reason = None
     current_prompt = prompt
+    # Long experiment formats (contrarian / onchain) carry a
+    # 120-300-word post inside the 5-field JSON — ~500-700 content
+    # tokens after Luna's reasoning spend — so they get the
+    # 2000-token budget (config.SHORTFORM_LONG_FORMAT_MAX_TOKENS);
+    # 1200 truncated the reply mid-object on Day 3 (30 Nov).
+    # Pulse (40-90 words) and the no-mode path stay at 1200.
+    budget = (SHORTFORM_LONG_FORMAT_MAX_TOKENS
+              if mode in ("contrarian", "onchain") else 1200)
     for attempt in (1, 2):
         content = generate(current_prompt, system_prompt=REBATE_SYSTEM_CORE,
                            category=category, output_format="json",
-                           max_tokens=1200)
+                           max_tokens=budget)
         if not content or not isinstance(content, str):
             audit_logger.warning(f"GENERATE_FAILED|{symbol}|{category}|no_content")
             return None
