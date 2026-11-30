@@ -437,7 +437,10 @@ STYLE_GUIDANCE = {
     "contrarian": (
         "CONTRARIAN VIEW. The tape contradicts the prevailing story. Name "
         "the story, show the specific evidence against it, and say what "
-        "would prove the story right after all."
+        "would prove the story right after all — in words only, no "
+        "numbers: never compute a gap, never restate the volume ratio "
+        "as a percent, never invent a threshold. Every number must be "
+        "copied verbatim from the SNAPSHOT."
     ),
     "data_observation": (
         "DATA OBSERVATION. Let the numbers lead. One anomaly, stated plainly, "

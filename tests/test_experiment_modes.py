@@ -95,6 +95,121 @@ def test_build_prompt_mode_block(monkeypatch):
         build_prompt(_xyz_token(), "GAINERS", mode="deep-signal")
 
 
+# ------------------------------------------- contrarian numbers rule
+# Day 3 (30 Nov) produced ZERO valid contrarian drafts in 138
+# attempts: the prompt asked for comparisons + "what would prove
+# the story right", so the model derived gaps, restated the ratio
+# as a %, cited the weekly-average $ figure and posed hypothetical
+# thresholds — all number_not_in_snapshot (the validator is
+# correct and stays untouched). The contrarian mode block + style
+# guidance now forbid every one of those derivations; the
+# prove-wrong condition is words-only, so the falsifiability gate
+# ("wrong if" / "unless" / "would prove") still passes.
+def test_contrarian_prompt_constrains_numbers():
+    from generators.post_generator import (
+        MODE_INSTRUCTIONS, MODE_QUESTION_LINE, build_prompt)
+    from prompts.styles import STYLE_GUIDANCE
+
+    block = MODE_INSTRUCTIONS["contrarian"]
+    for phrase in (
+        "copied verbatim from the SNAPSHOT",
+        "Never subtract the token's change from the BTC change",
+        "never restate the volume ratio as a percent",
+        "never state the 7-day average volume as a $ figure",
+        "never invent a threshold",
+        "in words only, with no numbers at all",
+        "the read is wrong if volume returns to its weekly average",
+        "may carry a number only if it is copied verbatim from the SNAPSHOT",
+    ):
+        assert phrase in block
+    prompt = build_prompt(_xyz_token(), "GAINERS", mode="contrarian")
+    assert "NUMBERS RULE (contrarian)" in prompt
+    # The style guidance carries the same constraint, and it reaches
+    # the short-form prompt whenever the style is contrarian.
+    guidance = STYLE_GUIDANCE["contrarian"]
+    assert "in words only, no numbers" in guidance
+    assert "copied verbatim from the SNAPSHOT" in guidance
+    contra_token = {"symbol": "XYZ", "price": 1.50,
+                    "price_change_percent": -5.0, "volume_24h": 1_000_000,
+                    "range_position": 0.5, "news_catalyst": "XYZ ships",
+                    "price_at_news": 1.40}
+    styled = build_prompt(contra_token, "LOSERS")
+    assert "CONTRARIAN VIEW" in styled
+    assert "copied verbatim from the SNAPSHOT" in styled
+    # Scope: the shared question line is untouched, so pulse/onchain
+    # prompts carry no contrarian numbers rule.
+    assert MODE_QUESTION_LINE == (
+        "End the post with ONE specific discussion question — a question with a number, a choice, "
+        "or a falsifiable claim in it (audit §G.5). The question must be the last sentence of the post.")
+    pulse = build_prompt(_xyz_token(), "GAINERS", mode="pulse")
+    assert "NUMBERS RULE (contrarian)" not in pulse
+
+
+def _stub_pg_generate_no_budget_assert(monkeypatch, replies):
+    """Like _stub_pg_generate, but without the max_tokens == 1200
+    assertion: the budget is the other worker's surface (1200
+    today, 2000 for contrarian/onchain in flight), and this test
+    is about the prompt constraint + validators, not the budget."""
+    import generators.post_generator as pg
+
+    calls = []
+
+    def fake(prompt, system_prompt=None, category=None, **kwargs):
+        calls.append(prompt)
+        assert kwargs.get("output_format") == "json"
+        return replies.pop(0) if replies else None
+
+    monkeypatch.setattr(pg, "generate", fake)
+    return calls
+
+
+_CONTRARIAN_GOOD = (
+    "$XYZ climbed +5.0% to $1.50 on $1.0M of volume while the crowd "
+    "called the move dead. Everyone says the rally is over, yet the "
+    "tape held its range and the volume stayed with the move instead "
+    "of fading. The read is wrong if volume returns to its weekly "
+    "average — does the tape at $1.50 say fade or follow-through?")
+
+
+def test_contrarian_compliant_draft_passes_both_validators(monkeypatch):
+    from generators.json_validate import validate_draft_json
+    from generators.post_generator import generate_post
+    from generators.quality_gate import validate_mode_post
+    from processors.draft_scoring import _token_numbers
+
+    # Snapshot numbers only (+5.0% / $1.50 / $1.0M), a words-only
+    # prove-wrong condition ("wrong if", no number), and a closing
+    # question carrying a verbatim snapshot number ($1.50).
+    numbers = _token_numbers(_xyz_token())
+    draft = {"event": "XYZ climbed",
+             "fact": "+5.0% to $1.50 on $1.0M volume",
+             "interpretation": "buyers are showing up steadily",
+             "angle": "smug", "post": _CONTRARIAN_GOOD}
+    assert validate_draft_json(draft, "smug", numbers,
+                               symbol="XYZ") == (True, None)
+    assert validate_mode_post(_CONTRARIAN_GOOD, "XYZ",
+                              "contrarian") == (True, "")
+    # Full path (stubbed LLM): the same draft through generate_post.
+    calls = _stub_pg_generate_no_budget_assert(
+        monkeypatch, [_mode_reply(_CONTRARIAN_GOOD)])
+    result = generate_post(_xyz_token(), "GAINERS", {},
+                           reaction=("smug", "SMUG TEXT"), mode="contrarian")
+    assert result is not None
+    # proofread_post inserts a paragraph break before the last
+    # sentence; the words are unchanged.
+    assert result["post"].replace("\n\n", " ") == _CONTRARIAN_GOOD
+    assert result["post"].strip().endswith("?")
+    assert len(calls) == 1  # passed first attempt, no retry
+    assert "NUMBERS RULE (contrarian)" in calls[0]
+    # A derived number still fails validation — covered by the
+    # existing tests in test_json_validate.py
+    # (test_validate_unmatched_percent_fails,
+    # test_validate_unmatched_dollar_fails,
+    # test_validate_unmatched_ratio_fails,
+    # test_validate_derived_claim_without_literal_number_fails);
+    # not duplicated here.
+
+
 def test_generate_post_mode_retries_on_missing_question(monkeypatch):
     from generators.post_generator import generate_post
 
