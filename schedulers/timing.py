@@ -126,23 +126,23 @@ def get_current_session() -> str:
 
 # Base delays in seconds. Posts are chained off the last scheduled post
 # (orchestrator: scheduled_time = last_time + get_post_delay()), so this
-# is also the minimum gap between consecutive posts: 75-90 minutes.
-# 10 posts/day x ~80 min gaps fits a 07:30-23:30 WIB window.
+# is also the minimum gap between consecutive posts: 51-69 minutes.
+# 10 posts/day x ~60 min gaps ≈ 10 h of posting (owner decision 2 Dec 2026).
 SESSION_BASE_DELAYS = {
-    "asia": 4800,     # 80 menit
-    "europe": 4800,   # 80 menit
-    "overlap": 4800,  # 80 menit
-    "us_late": 4800,  # 80 menit
-    "night": 4800,    # 80 menit
+    "asia": 3600,     # 60 menit
+    "europe": 3600,   # 60 menit
+    "overlap": 3600,  # 60 menit
+    "us_late": 3600,  # 60 menit
+    "night": 3600,    # 60 menit
 }
 
-MIN_POST_GAP_SECONDS = 4500  # 75 menit — jangan di bawah ini (anti-spam)
-MAX_POST_GAP_SECONDS = 5400  # 90 menit
+MIN_POST_GAP_SECONDS = 3000  # 50 menit — jangan di bawah ini (anti-spam)
+MAX_POST_GAP_SECONDS = 4200  # 70 menit
 
 def get_post_delay() -> int:
     """Get randomized delay based on current session"""
     session = get_current_session()
-    base = SESSION_BASE_DELAYS.get(session, 4800)
+    base = SESSION_BASE_DELAYS.get(session, 3600)
     jitter = random.uniform(0.85, 1.15)  # ±15% jitter
     delay = int(base * jitter)
     return max(MIN_POST_GAP_SECONDS, min(MAX_POST_GAP_SECONDS, delay))

@@ -31,7 +31,7 @@ the first line of every post, always.
 3. **Draft pool (JIT)** — up to 5 drafts are generated per round, scored,
    and the best one is scheduled. If the best draft scores below 50 the
    round abstains instead of posting something weak.
-4. **Post** — posts go out 75–90 minutes apart (80 min base ±15% jitter),
+4. **Post** — posts go out 51–69 minutes apart (60 min base ±15% jitter),
    chained off the last post. The daily counter resets at **07:00 WIB**;
    state (queue, dedupe, counters, cache, logs) lives in Docker volumes,
    so a container restart never loses it or double-posts.
