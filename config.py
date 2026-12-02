@@ -412,7 +412,7 @@ PROMPT_VERSION = "json-v1"
 
 # Article experiment variable (article redesign, spec §4.2/§7):
 # stamped on long-form rows so they join to the article experiment.
-ARTICLE_PROMPT_VERSION = "article-v1"
+ARTICLE_PROMPT_VERSION = "article-v2"
 
 # ========== CLOSER SETTINGS ==========
 CLOSER_ENABLED = False  # True untuk aktif, False untuk mati

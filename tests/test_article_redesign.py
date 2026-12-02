@@ -217,7 +217,7 @@ def test_build_longform_prompt_part_jobs_stated_once():
                                "anomaly")
     prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {},
                                    research_pack=pack)
-    # Each part's job (Chronicles 4-part contract) appears exactly once.
+    # Each part's job (Chronicles 5-part contract) appears exactly once.
     jobs = [
         "the most meaningful or most unusual verified event",
         "never a mechanical price, percentage, or volume summary",
@@ -243,7 +243,7 @@ def test_build_longform_prompt_part_jobs_stated_once():
     lowered = prompt.lower()
     principles = [
         "every part must add information no earlier part stated",
-        "a limitation is stated once, in part iii or part iv only",
+        "a limitation is stated once, in hidden context only",
         "separate fact, interpretation, speculation",
         "the article argues the stance above",
         "missing data is named specifically",
@@ -258,16 +258,18 @@ def test_build_longform_prompt_part_jobs_stated_once():
     assert "RESEARCH PACK" in prompt
     assert '"stance": "BEARISH"' in prompt
     assert "COLLAPSES" in prompt
-    # Part bands: OPENING 80-120, CHRONICLE 150-220, CONFLICT 150-220,
-    # LAST WORD 60-90; total from config (Worker A re-keys 550-750
-    # to 450-700 — the prompt follows the config value).
+    # Part bands: OPENING 60-100, DEVELOPMENT 120-180, HIDDEN
+    # CONTEXT 100-160, CONFLICT 120-180, UNWRITTEN 50-80; total from
+    # config (Worker A re-keys 550-750 to 450-700 — the prompt
+    # follows the config value).
     from config import LONGFORM_TARGET_WORDS
 
     lo, hi = LONGFORM_TARGET_WORDS
-    assert "THE OPENING (80-120 words" in prompt
-    assert "THE CHRONICLE (150-220 words" in prompt
-    assert "THE UNWRITTEN CONFLICT (150-220 words" in prompt
-    assert "THE LAST WORD (60-90 words" in prompt
+    assert "THE OPENING (60-100 words" in prompt
+    assert "THE DEVELOPMENT (120-180 words" in prompt
+    assert "THE HIDDEN CONTEXT (100-160 words" in prompt
+    assert "THE UNWRITTEN CONFLICT (120-180 words" in prompt
+    assert "THE UNWRITTEN (50-80 words" in prompt
     assert f"PARTS — {lo}-{hi} words total" in prompt
     # §5 language guidance, stated once. Chronicles v2: the four
     # v1-overused devices are GONE from the prompt (they are banned
@@ -287,22 +289,24 @@ def test_build_longform_prompt_part_jobs_stated_once():
     assert lowered.count("it remains to be seen") == 1
     # Per-part minimums stated explicitly.
     assert "Every part MUST be at least 30 words" in prompt
-    assert "(THE LAST WORD at least 25)" in prompt
+    assert "(THE UNWRITTEN at least 25)" in prompt
     # No meta-sentence opener about the comparison itself.
     assert ("never open a paragraph with a meta-sentence about the "
             "comparison itself" in prompt)
-    # JSON schema line: exactly the 9 agreed keys, no old section keys.
+    # JSON schema line: exactly the 10 agreed keys, no old section keys.
     import re
 
     schema_line = next(
         line for line in prompt.splitlines()
         if line.startswith('{"title":'))
     keys = re.findall(r'"(\w+)":', schema_line)
-    assert keys == ["title", "stance", "opening", "chronicle",
-                    "conflict", "last_word", "invalidation", "headline",
-                    "deck"]
+    assert keys == ["title", "stance", "opening", "development",
+                    "hidden_context", "conflict", "unwritten",
+                    "invalidation", "headline", "deck"]
     assert "thesis" not in schema_line
     assert "conclusion" not in schema_line
+    assert "chronicle" not in schema_line
+    assert "last_word" not in schema_line
 
 
 def test_build_longform_prompt_bans_gate_rejected_phrases_and_formats_numbers():
@@ -385,7 +389,7 @@ def test_build_longform_prompt_data_roles():
     assert "the key metrics live in the record line" in lowered
 
 
-def test_build_longform_prompt_impression_line_on_last_word():
+def test_build_longform_prompt_impression_line_on_unwritten():
     from generators.post_generator import build_longform_prompt
 
     prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {},
@@ -394,14 +398,14 @@ def test_build_longform_prompt_impression_line_on_last_word():
     # the flag now reinforces the impression close instead.
     lowered = prompt.lower()
     assert lowered.count(
-        "the last word must close on a restrained observation or "
+        "the unwritten must close on a restrained observation or "
         "impression ending with a period") == 1
     assert "one specific discussion question" not in lowered
     assert "never a question" in lowered
     # The line repeats no part job and no §3.1 principle.
     assert lowered.count("return to the tension the opening raised") == 1
     assert lowered.count("never invent") <= 1
-    # Flag off: no impression line, but the LAST WORD bullet still
+    # Flag off: no impression line, but the UNWRITTEN bullet still
     # states the no-question rule unconditionally.
     plain = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
     assert "one specific discussion question" not in plain

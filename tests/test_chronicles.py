@@ -162,9 +162,10 @@ def test_harness_valid_stub_passes(tmp_path):
 
     harness = _load_harness()
     article = _load_good_article()
-    # The canned article carries the agreed 4-part contract keys.
-    assert set(article) >= {"title", "stance", "opening", "chronicle",
-                            "conflict", "last_word", "headline", "deck"}
+    # The canned article carries the agreed 5-part contract keys.
+    assert set(article) >= {"title", "stance", "opening", "development",
+                            "hidden_context", "conflict", "unwritten",
+                            "headline", "deck"}
     calls = []
     result = harness.generate("GALA", str(tmp_path),
                               request_fn=_stub_request(article, calls))

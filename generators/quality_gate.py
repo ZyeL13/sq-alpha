@@ -70,13 +70,15 @@ LONGFORM_MAX_TITLE_CHARS = 200
 LONGFORM_MIN_SECTION_WORDS = 30
 LONGFORM_MIN_CONCLUSION_WORDS = 25
 LONGFORM_MAX_HEADLINE_CHARS = 90
-# The 4 article part labels, in order (Chronicles). Shared by the
-# text-path completeness check here and the JSON validator.
+# The 5 article part labels, in order (Chronicles, 5-part
+# refactor). Shared by the text-path completeness check here and
+# the JSON validator.
 LONGFORM_SECTIONS = (
     "THE OPENING",
-    "THE CHRONICLE",
+    "THE DEVELOPMENT",
+    "THE HIDDEN CONTEXT",
     "THE UNWRITTEN CONFLICT",
-    "THE LAST WORD",
+    "THE UNWRITTEN",
 )
 
 
@@ -445,21 +447,23 @@ def validate_longform(title: str, content: str, symbol: str = None) -> tuple[boo
         return False, "Double symbol detected"
 
     # Section completeness (article redesign §6.4/§6.6b, text path):
-    # all 4 labels present, each part meets its word minimum
-    # (THE LAST WORD >= 25, the others >= 30), and THE LAST WORD
-    # ends with terminal punctuation — a cut article must never pass
-    # this gate.
+    # all 5 labels present, each part meets its word minimum
+    # (THE UNWRITTEN >= 25, the others >= 30), and THE UNWRITTEN
+    # ends with a period and carries no "?" — a cut article must
+    # never pass this gate.
     sections = split_longform_sections(content)
     for label in LONGFORM_SECTIONS:
         text = sections.get(label, "")
         words = _section_word_count(text)
         if not text:
             return False, f"Missing section: {label}"
-        if label == "THE LAST WORD":
+        if label == "THE UNWRITTEN":
             if words < LONGFORM_MIN_CONCLUSION_WORDS:
-                return False, "THE LAST WORD too short"
-            if not text.rstrip().endswith((".", "!", "?")):
-                return False, "THE LAST WORD incomplete"
+                return False, "THE UNWRITTEN too short"
+            if "?" in text:
+                return False, "THE UNWRITTEN has question"
+            if not text.rstrip().endswith("."):
+                return False, "THE UNWRITTEN incomplete"
         elif words < LONGFORM_MIN_SECTION_WORDS:
             return False, f"{label} too short"
 

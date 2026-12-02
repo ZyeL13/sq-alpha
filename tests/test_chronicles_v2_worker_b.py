@@ -1,5 +1,5 @@
 # tests/test_chronicles_v2_worker_b.py — Chronicles round 2,
-# Worker B: one job per paragraph (point 2) + the Last Word as an
+# Worker B: one job per paragraph (point 2) + the Unwritten as an
 # impression, never a question (point 3). Long-form ONLY; short-form
 # prompts and gates are untouched.
 import copy
@@ -28,13 +28,14 @@ def _load_good():
 PYR_CONFLICT_REAL = """The most supportive reading is that the session low was not the snapshot price: the token was still above $0.019 when recorded. That leaves a narrow basis for saying the selloff had at least paused at its most extreme observed point. The lower-than-average volume also means the decline was not accompanied by unusually high reported activity relative to the seven-day baseline. Neither observation, however, demonstrates that demand returned or that the fall has stabilized. The cautious reading is stronger: the token ended near the bottom of its range after a decline far larger than Bitcoin’s, and the small rebound from the low does little to change that placement. The available record does not identify a cause. There is no catalyst source beyond RSS text, while funding rates and open interest, holder flows, and order-book depth are unavailable. A verified catalyst source, together with contemporaneous holder-flow and order-book data, could help distinguish an event-driven repricing from trading pressure; without those records, assigning a mechanism would be speculation. The bearish conclusion rests on the scale and relative performance of the decline, not on an assumed explanation."""
 
 
-# The same material rewritten to the new contract: the
-# interpretation in its own paragraph (weighing labels removed),
-# the missing-data material in a second paragraph, the verdict
-# sentence removed — a conclusion lives only in THE LAST WORD.
-PYR_CONFLICT_REWRITTEN = """The session low was not the snapshot price: the token was still above $0.019 when recorded. That leaves a narrow basis for saying the selloff had at least paused at its most extreme observed point. The lower-than-average volume also means the decline was not accompanied by unusually high reported activity relative to the seven-day baseline. Neither observation, however, demonstrates that demand returned or that the fall has stabilized. Against that, the token ended near the bottom of its range after a decline far larger than Bitcoin’s, and the small rebound from the low does little to change that placement.
+# The same material rewritten to the 5-part contract: the bullish
+# case in its own paragraph, the bearish case in its own, the
+# verdict sentence removed — a conclusion lives only in THE
+# UNWRITTEN — and the missing-data material moved to Hidden
+# Context, the single home for limitations.
+PYR_CONFLICT_REWRITTEN = """The session low was not the snapshot price: the token was still above $0.019 when recorded. That leaves a narrow basis for saying the selloff had at least paused at its most extreme observed point. The lower-than-average volume also means the decline was not accompanied by unusually high reported activity relative to the seven-day baseline. Neither observation, however, demonstrates that demand returned or that the fall has stabilized.
 
-The available record does not identify a cause. There is no catalyst source beyond RSS text, while funding rates and open interest, holder flows, and order-book depth are unavailable. A verified catalyst source, together with contemporaneous holder-flow and order-book data, could help distinguish an event-driven repricing from trading pressure; without those records, assigning a mechanism would be speculation."""
+Against that, the token ended near the bottom of its range after a decline far larger than Bitcoin’s, and the small rebound from the low does little to change that placement. The scale of the decline and its distance from the market’s move leave the cautious case intact, and the tape gives no sign of buyers stepping in at size."""
 
 
 # The real GALA v2 conflict: the passing shape — one
@@ -92,7 +93,7 @@ def test_paragraph_gate_rejects_single_paragraph_conflict():
 def test_paragraph_gate_rejects_verdict_in_conflict():
     """A verdict marker with no limitation marker in the same
     paragraph is still a failure: the conclusion lives only in THE
-    LAST WORD, never inside the conflict."""
+    UNWRITTEN, never inside the conflict."""
     good, pack = _load_good()
     bad = copy.deepcopy(good)
     first, second = bad["conflict"].split("\n\n")
@@ -106,22 +107,23 @@ def test_paragraph_gate_rejects_verdict_in_conflict():
     assert reason == "conclusion_in_body:conflict"
 
 
-def test_paragraph_gate_rejects_verdict_in_chronicle():
-    """The same rule for the chronicle: a verdict marker there fails
-    even though the chronicle carries no limitation marker."""
+def test_paragraph_gate_rejects_verdict_in_development():
+    """The same rule for the development: a verdict marker there fails
+    even though the development carries no limitation marker."""
     good, pack = _load_good()
     bad = copy.deepcopy(good)
-    bad["chronicle"] += (" The bearish conclusion rests on the scale "
-                         "of the decline.")
+    bad["development"] += (" The bearish conclusion rests on the scale "
+                           "of the decline.")
     ok, reason, gate = validate_article_json(bad, pack["facts"], pack)
     assert (ok, gate) == (False, "1")
-    assert reason == "conclusion_in_body:chronicle"
+    assert reason == "conclusion_in_body:development"
 
 
 def test_paragraph_gate_passes_rewritten_pyr_conflict():
-    """The rewritten PYR conflict — interpretation in one paragraph,
-    missing data in its own, no verdict in either — passes the full
-    gate chain, not just the paragraph gate."""
+    """The rewritten PYR conflict — bullish case in one paragraph,
+    bearish case in its own, no verdict in either, missing data
+    moved to Hidden Context — passes the full gate chain, not just
+    the paragraph gate."""
     good, pack = _load_good()
     fixed = copy.deepcopy(good)
     fixed["conflict"] = PYR_CONFLICT_REWRITTEN
@@ -135,23 +137,28 @@ def test_paragraph_gate_passes_real_chronicles():
     good two-paragraph conflict."""
     good, _ = _load_good()
     for name, chronicle in CHRONICLES_REAL.items():
-        article = {"chronicle": chronicle, "conflict": good["conflict"]}
+        article = {"development": chronicle, "conflict": good["conflict"]}
         assert _gate_paragraph_jobs(article) is None, name
 
 
-def test_paragraph_gate_passes_real_gala_conflict():
-    """The real GALA v2 conflict — the passing shape — clears the
-    paragraph gate against a known good chronicle."""
+def test_paragraph_gate_rejects_real_gala_conflict():
+    """The real GALA v2 conflict — the old passing shape — fails
+    the 5-part paragraph gate: its first paragraph names what the
+    record cannot establish ("no catalyst is identified"), and
+    limitation markers are confined to Hidden Context now. The
+    GALA fixture itself was re-cut to the new contract (missing
+    data moved to Hidden Context, conflict split bull/bear)."""
     good, _ = _load_good()
-    article = {"chronicle": good["chronicle"],
+    article = {"development": good["development"],
                "conflict": GALA_CONFLICT_REAL}
-    assert _gate_paragraph_jobs(article) is None
+    assert _gate_paragraph_jobs(article) == (
+        "limitation_outside_hidden_context:conflict")
 
 
 def test_good_fixtures_pass_paragraph_gate():
     """The three good fixtures were re-cut to the new contract (each
-    conflict split into interpretation + missing-data paragraphs);
-    they all clear the paragraph gate."""
+    conflict split into bullish + bearish paragraphs, missing data
+    moved to Hidden Context); they all clear the paragraph gate."""
     for name in ("pyr_chronicle_good.json", "pyr_article_good.json",
                  "chronicles_gala_article_good.json"):
         with open(FIXTURES / name) as f:
@@ -161,9 +168,9 @@ def test_good_fixtures_pass_paragraph_gate():
 
 
 # ------------------------------------------------------- point 3 fixtures
-# The five real v2 Last Words: every one ends with a
+# The five real v2 Unwritten closes: every one ends with a
 # question, so every one fails the new close rule.
-LAST_WORDS_REAL = {
+UNWRITTEN_REAL = {
     "PYR": """The central tension remains: the token’s collapse is clear in the record, while its cause and any durable response are not. A recovery above the 24-hour starting price, paired with sustained outperformance of Bitcoin, would challenge the bearish reading; a brief move above the session low does not yet do that. Which would count as stronger evidence of a changed record: reclaiming the starting price, or sustained outperformance of Bitcoin?""",
     "GALA": """The advance is meaningful precisely because its direction and relative performance are observable while its cause is not. That is enough to call the move an anomaly, but not enough to assign it a durable narrative. A verified catalyst directly linked to the move would overturn the unexplained part of this reading; absent that, the record stays neutral rather than becoming a forecast. Which would change the interpretation more: a verified cause, or continued relative strength?""",
     "SSV": """That leaves the central tension intact: the token has demonstrated force at the range edge, not durability beyond a single observed session. The bullish case would be weakened if the advance unwinds back to the session low; a near-high snapshot alone cannot certify acceptance. The next meaningful evidence is not another description of the surge, but whether price can remain elevated as time passes. Would a return to $1.53 be enough to call this read wrong?""",
@@ -174,8 +181,8 @@ LAST_WORDS_REAL = {
 
 # The same closes rewritten as impressions: the question
 # dropped, the rest kept (one impression sentence added
-# where the drop left the close under 60 words).
-LAST_WORDS_IMPRESSION = {
+# where the drop left the close under 50 words).
+UNWRITTEN_IMPRESSION = {
     "PYR": """The central tension remains: the token’s collapse is clear in the record, while its cause and any durable response are not. A recovery above the 24-hour starting price, paired with sustained outperformance of Bitcoin, would challenge the bearish reading; a brief move above the session low does not yet do that. The record, for now, reads as damage without an explanation.""",
     "GALA": """The advance is meaningful precisely because its direction and relative performance are observable while its cause is not. That is enough to call the move an anomaly, but not enough to assign it a durable narrative. A verified catalyst directly linked to the move would overturn the unexplained part of this reading; absent that, the record stays neutral rather than becoming a forecast.""",
     "SSV": """That leaves the central tension intact: the token has demonstrated force at the range edge, not durability beyond a single observed session. The bullish case would be weakened if the advance unwinds back to the session low; a near-high snapshot alone cannot certify acceptance. The next meaningful evidence is not another description of the surge, but whether price can remain elevated as time passes.""",
@@ -186,57 +193,57 @@ LAST_WORDS_IMPRESSION = {
 
 
 # ------------------------------------------------------- point 3: gate
-def test_last_word_questions_fail_completeness():
-    """All five v2 Last Words end with a question: each fails the
-    tightened completeness gate with last_word_has_question."""
+def test_unwritten_questions_fail_completeness():
+    """All five v2 Unwritten closes end with a question: each fails
+    the tightened completeness gate with unwritten_has_question."""
     from generators.json_validate import _gate_completeness
 
     good, _ = _load_good()
-    for name, last_word in LAST_WORDS_REAL.items():
-        assert last_word.rstrip().endswith("?"), name
+    for name, unwritten in UNWRITTEN_REAL.items():
+        assert unwritten.rstrip().endswith("?"), name
         bad = copy.deepcopy(good)
-        bad["last_word"] = last_word
-        assert _gate_completeness(bad) == "last_word_has_question", name
+        bad["unwritten"] = unwritten
+        assert _gate_completeness(bad) == "unwritten_has_question", name
 
 
-def test_last_word_impression_closes_pass_completeness():
+def test_unwritten_impression_closes_pass_completeness():
     """The rewritten impression closes — period ending, no "?"
     anywhere — pass the completeness gate."""
     from generators.json_validate import _gate_completeness
 
     good, _ = _load_good()
-    for name, last_word in LAST_WORDS_IMPRESSION.items():
-        assert last_word.rstrip().endswith("."), name
-        assert "?" not in last_word, name
+    for name, unwritten in UNWRITTEN_IMPRESSION.items():
+        assert unwritten.rstrip().endswith("."), name
+        assert "?" not in unwritten, name
         fixed = copy.deepcopy(good)
-        fixed["last_word"] = last_word
+        fixed["unwritten"] = unwritten
         assert _gate_completeness(fixed) is None, name
 
 
-def test_last_word_impression_close_passes_full_validation():
+def test_unwritten_impression_close_passes_full_validation():
     """The rewritten PYR close passes the full gate chain in the
     good article — the close rule does not break a good article."""
     good, pack = _load_good()
     fixed = copy.deepcopy(good)
-    fixed["last_word"] = LAST_WORDS_IMPRESSION["PYR"]
-    assert 60 <= len(fixed["last_word"].split()) <= 90
+    fixed["unwritten"] = UNWRITTEN_IMPRESSION["PYR"]
+    assert 50 <= len(fixed["unwritten"].split()) <= 80
     assert validate_article_json(
         fixed, pack["facts"], pack) == (True, None, None)
 
 
-def test_last_word_exclamation_and_mid_question_fail():
+def test_unwritten_exclamation_and_mid_question_fail():
     """An "!" ending is not a period close, and a "?" anywhere in
-    THE LAST WORD fails even when the close itself is a period."""
+    THE UNWRITTEN fails even when the close itself is a period."""
     from generators.json_validate import _gate_completeness
 
     good, _ = _load_good()
     bad = copy.deepcopy(good)
-    bad["last_word"] = bad["last_word"].rstrip()[:-1] + "!"
-    assert _gate_completeness(bad) == "last_word_incomplete"
+    bad["unwritten"] = bad["unwritten"].rstrip()[:-1] + "!"
+    assert _gate_completeness(bad) == "unwritten_incomplete"
     bad = copy.deepcopy(good)
-    bad["last_word"] = ("Would this hold? " + bad["last_word"])
-    assert bad["last_word"].rstrip().endswith(".")
-    assert _gate_completeness(bad) == "last_word_has_question"
+    bad["unwritten"] = ("Would this hold? " + bad["unwritten"])
+    assert bad["unwritten"].rstrip().endswith(".")
+    assert _gate_completeness(bad) == "unwritten_has_question"
 
 
 def test_short_form_question_behavior_unchanged():

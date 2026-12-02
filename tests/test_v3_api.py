@@ -310,9 +310,10 @@ def _article_body(symbol="$KITE", words=700):
               "elevated through the session. ")
     body = f"{symbol} volume is climbing while price holds near the highs. "
     body += "\nTHE OPENING\n\n" + filler * 12
-    body += "\nTHE CHRONICLE\n\n" + filler * 6
+    body += "\nTHE DEVELOPMENT\n\n" + filler * 6
+    body += "\nTHE HIDDEN CONTEXT\n\n" + filler * 6
     body += "\nTHE UNWRITTEN CONFLICT\n\n1. buyers step in on every dip.\n2. volume confirms the move.\n\n" + filler * 6
-    body += "\nTHE LAST WORD\n\n" + filler * 6
+    body += "\nTHE UNWRITTEN\n\n" + filler * 6
     assert len(body) >= words
     return body
 
@@ -347,8 +348,8 @@ def test_build_longform_prompt_structure():
              "high_24h": 0.0470, "low_24h": 0.0190,
              "volume_24h": 8_500_000, "range_position": 0.55}
     prompt = build_longform_prompt(token, "GAINERS", {})
-    for section in ("THE OPENING", "THE CHRONICLE",
-                    "THE UNWRITTEN CONFLICT", "THE LAST WORD"):
+    for section in ("THE OPENING", "THE DEVELOPMENT", "THE HIDDEN CONTEXT",
+                    "THE UNWRITTEN CONFLICT", "THE UNWRITTEN"):
         assert section in prompt
     for old in ("THESIS", "WHAT HAPPENED", "WHY IT MATTERS", "BULL CASE",
                 "BEAR CASE", "LIMITS AND INVALIDATION", "CONCLUSION"):
@@ -372,11 +373,19 @@ def test_build_longform_prompt_structure():
 
 
 def _kite_article_json():
-    """A minimal 4-part article JSON that passes every §6 gate for
-    the KITE token above (price $0.0210, -48.8%, volume $8.5M, high
-    $0.0470, low $0.0190, no catalyst). Numbers are cited only from
-    the token dict; THE LAST WORD names the pack's missing items
-    verbatim."""
+    """A minimal 5-part article JSON for the KITE token above
+    (price $0.0210, -48.8%, volume $8.5M, high $0.0470, low
+    $0.0190, no catalyst), written to the 5-part contract:
+    development carries the price chronology, hidden context the
+    volume/range plus the missing-data disclosure, conflict the
+    bull/bear paragraphs, unwritten the stance and invalidation.
+
+    NOTE: this is the SHAPE fixture for the stubbed-gates
+    generate_longform wiring test below — it is not validated
+    against the real §6 gates in this file (its $0.0470/$0.0190
+    citations are not in the token dict as high/low keys, so
+    gate 2 would reject them; the old 4-part docstring's "passes
+    every §6 gate" claim was never exercised)."""
     return {
         "title": "KITE: 24h Read",
         "stance": "BEARISH",
@@ -390,45 +399,52 @@ def _kite_article_json():
             "tape suggests buyers stepped in at size. The decline "
             "stands as the dominant fact for holders, and the read is "
             "bearish until price reclaims higher ground with volume."),
-        "chronicle": (
-            "Price opened near $0.0470, the session high, then slid through "
-            "the day to $0.0210, closing just above the $0.0190 low. Volume "
-            "reached $8.5M across the session, heavy for a token of this "
-            "size. The range spanned $0.0190 to $0.0470, and price now sits "
-            "in the bottom tenth of that band. Each hourly close printed "
-            "lower than the last through the afternoon, with no intraday "
-            "bounce strong enough to hold. The tape shows steady "
-            "distribution, not a flash crash. The session high came early, "
+        "development": (
+            "Price opened near $0.0470, the session high, then slid "
+            "through the day to $0.0210, closing just above the "
+            "$0.0190 low. Each hourly close printed lower than the "
+            "last through the afternoon, with no intraday bounce "
+            "strong enough to hold. The session high came early, "
             "before the selling set in, and the low came late, so the "
-            "direction of travel never reversed within the day. No catalyst "
-            "was named in the feeds while the decline unfolded, which "
-            "leaves the tape itself as the only record of the move. The "
-            "close at $0.0210 sits just above the low, and the distance "
-            "from the high is the measure of the session."),
+            "direction of travel never reversed within the day. The "
+            "close at $0.0210 sits just above the low, and the "
+            "distance from the high is the measure of the session."),
+        "hidden_context": (
+            "Volume reached $8.5M across the session, heavy for a "
+            "token of this size. The range spanned $0.0190 to $0.0470, "
+            "and price now sits in the bottom tenth of that band. The "
+            "tape shows steady distribution, not a flash crash. What "
+            "the pack does not contain sets the limit of the read: no "
+            "news catalyst, no >24h price history, no funding rates "
+            "and open interest, no holder flows, and no market cap at "
+            "move time. No catalyst was named in the feeds while the "
+            "decline unfolded, which leaves the tape itself as the "
+            "only record of the move."),
         "conflict": (
-            "The bull case rests on the bounce from the low: price touched "
-            "$0.0190 and held above it into the close, so sellers did not "
-            "push through the session floor. Volume of $8.5M means the move "
-            "was widely traded, and a widely traded low can mark a selling "
-            "climax when buyers return. A recovery toward $0.0470 would "
-            "need fresh demand, but the low itself gives bulls a clear line "
-            "to defend. The bear case is the tape itself: a 48.8% decline "
-            "with price closing near $0.0190 shows sellers in control "
-            "through the session. Volume of $8.5M confirms participation on "
-            "the way down, and the absence of a bounce leaves no evidence "
-            "of demand stepping in. The token now trades at $0.0210, "
+            "The bull case rests on the bounce from the low: price "
+            "touched $0.0190 and held above it into the close, so "
+            "sellers did not push through the session floor. Volume "
+            "of $8.5M means the move was widely traded, and a widely "
+            "traded low can mark a selling climax when buyers return. "
+            "A recovery toward $0.0470 would need fresh demand, but "
+            "the low itself gives bulls a clear line to defend.\n\n"
+            "The bear case is the tape itself: a 48.8% decline with "
+            "price closing near $0.0190 shows sellers in control "
+            "through the session. Volume of $8.5M confirms "
+            "participation on the way down, and the tape shows no "
+            "demand stepping in. The token now trades at $0.0210, "
             "closer to its low than its high, and every rally attempt "
-            "during the day faded. This describes damage to date, not a "
-            "forecast."),
-        "last_word": (
-            "The stance stays bearish: the token lost 48.8% to $0.0210 on "
-            "$8.5M of volume, with price pinned near the $0.0190 low and no "
-            "catalyst to explain the selling. The read is bounded by what "
-            "the pack does not contain: no news catalyst, no >24h price "
-            "history, no funding rates and open interest, no holder flows, "
-            "and no market cap at move time. The read fails if price "
-            "reclaims $0.0470 on volume above $8.5M. A single session can "
-            "halve a token without explaining itself."),
+            "during the day faded. This describes damage to date, "
+            "not a forecast."),
+        "unwritten": (
+            "The stance stays bearish: the token lost 48.8% to "
+            "$0.0210 on $8.5M of volume, with price pinned near the "
+            "$0.0190 low and the cause of the selling still unnamed "
+            "in the feeds. The read fails if price reclaims $0.0470 "
+            "on volume above $8.5M. A single session can halve a "
+            "token without explaining itself, and the next session "
+            "will show whether buyers step in or sellers keep "
+            "control."),
         "invalidation": ("The read fails if price reclaims the session "
                          "high on volume above the session average, "
                          "showing buyers absorbing supply."),
@@ -477,14 +493,15 @@ def test_generate_longform_splits_title_and_uses_longform_budget(monkeypatch):
     assert result is not None
     title, out_body = result
     assert title == "KITE: 24h Read"
-    # v2: the published body is the 4 parts with no section labels.
+    # v2: the published body is the 5 parts with no section labels.
     assert out_body.startswith("A token can lose half its value")
     assert out_body.count("$KITE") == 1
-    for label in ("THE OPENING", "THE CHRONICLE",
-                  "THE UNWRITTEN CONFLICT", "THE LAST WORD"):
+    for label in ("THE OPENING", "THE DEVELOPMENT", "THE HIDDEN CONTEXT",
+                  "THE UNWRITTEN CONFLICT", "THE UNWRITTEN"):
         assert label.lower() not in out_body.lower(), label
     article = _kite_article_json()
-    for key in ("opening", "chronicle", "conflict", "last_word"):
+    for key in ("opening", "development", "hidden_context", "conflict",
+                "unwritten"):
         assert article[key] in out_body
     assert "THESIS" not in out_body
     assert seen["max_tokens"] == 6000

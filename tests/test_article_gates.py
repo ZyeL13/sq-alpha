@@ -2,7 +2,7 @@
 """The PYR before-article MUST fail gates 1, 3, 4, 5, 6b (and the
 literary gate — its opening is the killed skeleton); the fixed good
 article MUST pass all gates. Number matcher, causal-claim scan,
-CONFLICT/LAST WORD-missing-list, mechanical-opening gate, and the
+HIDDEN CONTEXT-missing-list, mechanical-opening gate, and the
 finish_reason=length retry (§6.6a)."""
 import copy
 import json
@@ -42,14 +42,15 @@ def pack():
 # RECONSTRUCTED, not verbatim: the verbatim PYR article text is not
 # saved anywhere on disk (verified by grep — only the spec's quotes
 # exist). Rebuilt from spec §0's measurements, re-keyed to the
-# 4-part contract: OPENING is the old THESIS (122 words), CHRONICLE
-# the old WHAT HAPPENED (147), CONFLICT the old BULL CASE (138),
-# LAST WORD the cut 10-word CONCLUSION. The stance echo is BEARISH
-# (the code-derived stance) so the fixture fails gates 1, 3, 4, 6b —
-# and gate 5, since Chronicles r2 rejects its all-caps headline
-# ("PYR COLLAPSES WITH NO EXPLANATION"); the old <post>-tag
-# article never had a gate-5 headline to pass — and the literary
-# gate, since the opening is the killed skeleton.
+# 5-part contract: OPENING is the old THESIS (122 words), DEVELOPMENT
+# + HIDDEN CONTEXT split the old WHAT HAPPENED (79 + 68 = 147),
+# CONFLICT the old BULL CASE (138), UNWRITTEN the cut 10-word
+# CONCLUSION. The stance echo is BEARISH (the code-derived stance)
+# so the fixture fails gates 1, 3, 4, 6b — and gate 5, since
+# Chronicles r2 rejects its all-caps headline ("PYR COLLAPSES WITH
+# NO EXPLANATION"); the old <post>-tag article never had a gate-5
+# headline to pass — and the literary gate, since the opening is
+# the killed skeleton.
 PYR_BEFORE = {
     "title": "A Sharp Decline, With Too Little Context",
     "stance": "BEARISH",
@@ -61,11 +62,12 @@ PYR_BEFORE = {
         "The distinction matters. "
         "Size is not explanation, and a large move without a baseline, without a timeframe, and without a catalyst leaves the cause and persistence of the decline unproven. "
         "No bullish case follows from these data, and no bearish signal is proven either."),
-    "chronicle": (
+    "development": (
         "The token fell 48.8% to $0.0210, with $0.5M of volume behind the whole move. "
         "There is no measurement period for the decline, and no earlier volume figure establishes a baseline for the volume, so the volume cannot be called unusually high or low. "
         "The data cannot establish whether selling accelerated, whether the move was orderly, or whether it came as a single event. "
-        "No timeframe bounds the session, no history frames the low, and no catalyst names the cause. "
+        "No timeframe bounds the session, no history frames the low, and no catalyst names the cause."),
+    "hidden_context": (
         "The move is very large, but size is not explanation, and the distinction matters here as well: the figures describe what happened, not why it happened or what must happen next at all. "
         "Without a baseline, without a timeframe, and without a catalyst, the session cannot be read as a trend. "
         "Every figure shows the same move, and every reading shows the same missing timeframe, baseline, and catalyst."),
@@ -77,7 +79,7 @@ PYR_BEFORE = {
         "The possibility of a bounce is a logical possibility rather than a bullish signal: it is neither present in the data nor supported by any figure here today. "
         "Without a catalyst, without a baseline, and without a history of recovery, the bull case stays a possibility, not a signal. "
         "A bounce would need a named catalyst, a visible baseline, and a measured timeframe, and none of those is present in the session."),
-    "last_word": "The available evidence is blunt but narrow: the token is",
+    "unwritten": "The available evidence is blunt but narrow: the token is",
     "invalidation": ("The read fails if price reclaims the session high "
                      "on volume above the session average."),
     "headline": "PYR COLLAPSES WITH NO EXPLANATION",
@@ -91,12 +93,12 @@ def _body(article):
 
 def test_pyr_before_measured_properties():
     """The reconstruction reproduces spec §0's measurements, re-keyed
-    to the 4 parts (OPENING 122 / CHRONICLE 147 / CONFLICT 138 /
-    LAST WORD 10 words; 417 total)."""
+    to the 5 parts (OPENING 122 / DEVELOPMENT 79 / HIDDEN CONTEXT 68
+    / CONFLICT 138 / UNWRITTEN 10 words; 417 total)."""
     counts = {k: len(PYR_BEFORE[k].split()) for k in ARTICLE_SECTION_KEYS}
     assert counts == {
-        "opening": 122, "chronicle": 147, "conflict": 138,
-        "last_word": 10,
+        "opening": 122, "development": 79, "hidden_context": 68,
+        "conflict": 138, "unwritten": 10,
     }
     assert sum(counts.values()) == 417
     body = _body(PYR_BEFORE)
@@ -105,25 +107,26 @@ def test_pyr_before_measured_properties():
     assert body.count("$0.5M") == 3
     assert body.lower().count("cannot") == 4
     assert "The distinction matters." in PYR_BEFORE["opening"]
-    assert PYR_BEFORE["last_word"] == (
+    assert PYR_BEFORE["unwritten"] == (
         "The available evidence is blunt but narrow: the token is")
     # Limitation restatements, spec §0's theme in kind: the gate's
     # limitation-sentence detector finds 10 such sentences (7 outside
-    # CONFLICT + LAST WORD, far above the <= 4 gate), and OPENING
-    # alone carries 4, above the <= 2 per-part cap.
+    # HIDDEN CONTEXT, far above the one-disclosure budget), and
+    # OPENING alone carries 4.
     total_lim = sum(len(_limitation_sentences(PYR_BEFORE[k]))
                     for k in ARTICLE_SECTION_KEYS)
     assert total_lim == 10
     assert len(_limitation_sentences(PYR_BEFORE["opening"])) == 4
-    assert len(_limitation_sentences(PYR_BEFORE["chronicle"])) == 3
+    assert len(_limitation_sentences(PYR_BEFORE["development"])) == 2
+    assert len(_limitation_sentences(PYR_BEFORE["hidden_context"])) == 1
 
 
 def test_pyr_before_fails_gates_1_3_4_5_6b(pack):
     ok, reason, gate = validate_article_json(
         PYR_BEFORE, pack["facts"], pack)
     assert ok is False
-    assert gate == "6b"  # first failure: LAST WORD cut mid-sentence
-    assert reason == "last_word_too_short"
+    assert gate == "6b"  # first failure: UNWRITTEN cut mid-sentence
+    assert reason == "unwritten_too_short"
     assert _gate_repetition(PYR_BEFORE) is not None  # gate 1
     assert _gate_missing(PYR_BEFORE, pack) is not None  # gate 3
     assert _gate_differentiation(PYR_BEFORE) is not None  # gate 4
@@ -152,17 +155,19 @@ def test_good_article_passes_all_gates(good, pack):
 
 def test_good_article_section_bands_and_total(good):
     counts = {k: len(good[k].split()) for k in ARTICLE_SECTION_KEYS}
-    # The prompt's part bands (Chronicles): OPENING 80-120,
-    # CHRONICLE 150-220, CONFLICT 150-220, LAST WORD 60-90.
+    # The prompt's part bands (Chronicles, 5-part contract): OPENING
+    # 60-100, DEVELOPMENT 120-180, HIDDEN CONTEXT 100-160, CONFLICT
+    # 120-180, UNWRITTEN 50-80.
     bands = {
-        "opening": (80, 120), "chronicle": (150, 220),
-        "conflict": (150, 220), "last_word": (60, 90),
+        "opening": (60, 100), "development": (120, 180),
+        "hidden_context": (100, 160), "conflict": (120, 180),
+        "unwritten": (50, 80),
     }
     for key, (lo, hi) in bands.items():
         assert lo <= counts[key] <= hi, (key, counts[key])
     assert 450 <= sum(counts.values()) <= 700
-    assert good["last_word"].rstrip().endswith(".")
-    assert "?" not in good["last_word"]
+    assert good["unwritten"].rstrip().endswith(".")
+    assert "?" not in good["unwritten"]
     assert good["stance"] == "BEARISH"
     assert "BEARISH" in good["opening"] or "bearish" in good["opening"]
     assert len(good["headline"]) <= 90
@@ -190,8 +195,9 @@ def test_good_article_passes_validate_longform(good):
     from generators.quality_gate import validate_longform
 
     body = _assemble_article_body(good)
-    for label in ("THE OPENING", "THE CHRONICLE",
-                  "THE UNWRITTEN CONFLICT", "THE LAST WORD"):
+    for label in ("THE OPENING", "THE DEVELOPMENT",
+                  "THE HIDDEN CONTEXT", "THE UNWRITTEN CONFLICT",
+                  "THE UNWRITTEN"):
         assert label.lower() not in body.lower(), label
     valid, _ = validate_longform(
         good["title"], _assemble_labelled_body(good), symbol="PYR")
@@ -271,7 +277,7 @@ def test_gate2_range_position_percent_in_full_article(good, pack):
     """End to end: the good article plus a range-position percent
     still passes all gates (PYR pack range_position 0.0714)."""
     ok = copy.deepcopy(good)
-    ok["chronicle"] = ok["chronicle"] + (
+    ok["hidden_context"] = ok["hidden_context"] + (
         " The token sits 7.1% up its 24-hour range.")
     assert validate_article_json(ok, pack["facts"], pack) == (True, None, None)
 
@@ -323,18 +329,24 @@ def test_causal_claim_with_named_catalyst_passes(good, pack):
 
 # ------------------------------------------------------- missing data
 def test_conflict_generic_fails_gate_3(good, pack):
-    # CONFLICT + LAST WORD name no missing item at all (the good
-    # fixture's verbatim naming stripped from both).
+    # HIDDEN CONTEXT + CONFLICT + UNWRITTEN name no missing item at
+    # all (the good fixture's verbatim naming stripped from all
+    # three — gate 3 reads Hidden Context only now).
     bad = copy.deepcopy(good)
+    bad["hidden_context"] = (
+        "Volume ran at 0.6x its seven-day average of $833K, a thin "
+        "session by that measure. The range spans $0.0190 to $0.0470, "
+        "a width of 133.3% of the current price, and the token sits "
+        "7.1% up its 24-hour range.")
     bad["conflict"] = (
-        "More data is needed before any conclusion can be drawn, and the "
-        "read stays provisional without it. The evidence is thin and the "
+        "More data is needed before any view can be settled, and the "
+        "read stays early without it. The evidence is thin and the "
         "picture is incomplete, so any view here is early.\n\nBoth readings "
         "stay possible until the tape gives a clearer signal, and the "
         "next session will show which side the buyers and sellers take. "
         "Until then the read is a description of damage, not a forecast, "
         "and the levels named above are the ones to watch.")
-    bad["last_word"] = (
+    bad["unwritten"] = (
         "The stance stays bearish: the token fell hard on below-average "
         "volume, far behind BTC and pinned near its session low, with no "
         "trigger explaining the selling. Watch the session-open level: a "
@@ -347,14 +359,20 @@ def test_conflict_generic_fails_gate_3(good, pack):
     assert reason == "missing_data_not_named"
 
 
-def test_missing_named_in_conflict_or_last_word_passes(good, pack):
+def test_missing_named_in_hidden_context_passes(good, pack):
     from generators.json_validate import _gate_missing
 
     assert _gate_missing(good, pack) is None
     assert _gate_missing(PYR_BEFORE, pack) == "missing_data_not_named"
-    # Naming only in LAST WORD also passes (gate 3 checks both).
-    last_only = copy.deepcopy(good)
-    last_only["conflict"] = (
+    # Naming only in CONFLICT fails now: gate 3 reads Hidden
+    # Context only (the old gate checked conflict/last-word).
+    conflict_only = copy.deepcopy(good)
+    conflict_only["hidden_context"] = (
+        "Volume ran at 0.6x its seven-day average of $833K, a thin "
+        "session by that measure. The range spans $0.0190 to $0.0470, "
+        "a width of 133.3% of the current price, and the token sits "
+        "7.1% up its 24-hour range.")
+    conflict_only["conflict"] = (
         "The bull reading starts at the low: price touched $0.0190 and "
         "closed above the session floor into the end of the day. Volume "
         "at 0.6x the average shows the decline came without a rush for "
@@ -367,14 +385,94 @@ def test_missing_named_in_conflict_or_last_word_passes(good, pack):
         "path of least resistance still points down. The range works "
         "against a quick recovery: price must climb back through "
         "$0.0408, the level where the session began, to undo even half "
-        "the damage. This describes damage to date, not a forecast.")
-    # ...and name one in LAST WORD instead.
-    last_only["last_word"] = last_only["last_word"] + (
-        " The pack still lacks >24h price history, so the slide cannot "
-        "be set against a longer trend.")
-    assert _gate_missing(last_only, pack) is None
-    assert validate_article_json(
-        last_only, pack["facts"], pack) == (True, None, None)
+        "the damage. The pack also lacks >24h price history, so the slide "
+        "cannot be set against a longer trend.")
+    assert _gate_missing(conflict_only, pack) == "missing_data_not_named"
+    # Naming only in UNWRITTEN fails the same way.
+    unwritten_only = copy.deepcopy(good)
+    unwritten_only["hidden_context"] = conflict_only["hidden_context"]
+    unwritten_only["unwritten"] = unwritten_only["unwritten"] + (
+        " The pack still lacks >24h price history, so the slide sits "
+        "alone in its session.")
+    assert _gate_missing(unwritten_only, pack) == "missing_data_not_named"
+    # And the full chain reports gate 3 for it.
+    ok, reason, gate = validate_article_json(
+        unwritten_only, pack["facts"], pack)
+    assert (ok, gate) == (False, "3")
+    assert reason == "missing_data_not_named"
+
+
+# ------------------------------------------------------- ENA live regression
+# The first published Chronicles article ($ENA, 2 Dec 08:33:25 WIB)
+# read like "a repetitive market audit in literary costume": the
+# +0.1% headline clashed with $0.1003 vs $0.1034 (-3.0%), and the
+# discrepancy was restated in all six paragraphs. Its pack and
+# published text were RECOVERED (not reconstructed) from Coarena's
+# request records — tests/fixtures/ena_pack.json +
+# ena_article_published.json (verbatim copies; provenance in
+# test_chronicles_fixtures.py). The published article validates
+# TRUE under the old gates and MUST fail the new ones.
+def test_ena_published_article_fails_new_gates():
+    from tests.test_chronicles_fixtures import (
+        ena_pack, ena_published_article)
+    from generators.json_validate import (
+        _gate_repetition, _gate_weighing)
+
+    pack = ena_pack()
+    old = ena_published_article()
+    # Structural first: the 4-part shape has no development key.
+    ok, reason, gate = validate_article_json(old, pack["facts"], pack)
+    assert (ok, gate) == (False, "6b")
+    assert reason == "article_missing_field:development"
+    # The weighing language the refactor bans is all over it.
+    assert _gate_weighing(old) == "weighing_language:taken at face value"
+    # And the discrepancy is disclosed outside Hidden Context —
+    # the opening restates it first, so the budget fires there.
+    assert _gate_repetition(old, pack["facts"]) == (
+        "limitation_restatement:opening")
+
+
+def test_ena_new_article_passes_new_gates():
+    """The re-test article (gpt-6-luna, 2 Dec 2026, attempt 1)
+    passes every new gate from the same recovered pack — the
+    refactor's end-to-end proof. The discrepancy is disclosed in
+    exactly one sentence, in Hidden Context; the only other
+    disclosure sentence there names the missing catalyst."""
+    import re
+
+    from tests.test_chronicles_fixtures import ena_new_article, ena_pack
+    from generators.json_validate import _disclosure_sentences
+    from generators.post_generator import _assemble_labelled_body
+    from generators.quality_gate import validate_longform
+
+    pack = ena_pack()
+    new = ena_new_article()
+    assert validate_article_json(new, pack["facts"], pack) == (
+        True, None, None)
+    title = re.sub(r"\$([A-Z]+)", r"\1", new["title"]).strip()
+    assert validate_longform(
+        title, _assemble_labelled_body(new), symbol="ENA")[0] is True
+    counts = {k: len(_disclosure_sentences(new[k]))
+              for k in ARTICLE_SECTION_KEYS}
+    assert counts == {"opening": 0, "development": 0,
+                      "hidden_context": 2, "conflict": 0,
+                      "unwritten": 0}
+    assert "do not reconcile" in _disclosure_sentences(
+        new["hidden_context"])[0]
+    total = sum(len(new[k].split()) for k in ARTICLE_SECTION_KEYS)
+    assert 450 <= total <= 700
+
+
+def test_missing_gate_passes_vacuously_for_empty_list(good, pack):
+    """An empty missing list passes vacuously (nothing to name).
+    NOTE: the old gate FAILED an empty list — the loop never
+    matched and it returned missing_data_not_named. The vacuous
+    pass is the 5-part fix, recorded here."""
+    from generators.json_validate import _gate_missing
+
+    empty_pack = copy.deepcopy(pack)
+    empty_pack["missing"] = {"fillable": [], "unavailable": []}
+    assert _gate_missing(good, empty_pack) is None
 
 
 # ------------------------------------------------------- headline / stance
@@ -455,26 +553,26 @@ def test_missing_part_rejected(good, pack):
     assert reason == "article_missing_field:conflict"
 
 
-def test_last_word_minimums(good, pack):
+def test_unwritten_minimums(good, pack):
     # 24 words: too short (gate 6b, the 25-word floor).
     bad = copy.deepcopy(good)
-    bad["last_word"] = (
+    bad["unwritten"] = (
         "The stance stays bearish: the token fell hard on thin volume, "
         "far behind BTC and pinned near its low. Watch the open level "
         "now.")
-    assert len(bad["last_word"].split()) == 24
+    assert len(bad["unwritten"].split()) == 24
     ok, reason, gate = validate_article_json(bad, pack["facts"], pack)
     assert (ok, gate) == (False, "6b")
-    assert reason == "last_word_too_short"
+    assert reason == "unwritten_too_short"
     # 25 words, ending without terminal punctuation: incomplete.
-    bad["last_word"] = (
+    bad["unwritten"] = (
         "The stance stays bearish: the token fell on thin volume, far "
         "behind BTC and pinned near its low, with no trigger named so "
         "watch now")
-    assert len(bad["last_word"].split()) == 25
+    assert len(bad["unwritten"].split()) == 25
     ok, reason, gate = validate_article_json(bad, pack["facts"], pack)
     assert (ok, gate) == (False, "6b")
-    assert reason == "last_word_incomplete"
+    assert reason == "unwritten_incomplete"
 
 
 def test_opening_below_30_words_fails_gate_4(good, pack):
@@ -531,21 +629,21 @@ def test_mechanical_opening_fails_literary_gate(good, pack):
     assert reason == "mechanical_opening"
 
 
-# ------------------------------------------------------- repetition (4 parts)
-def test_repetition_across_four_parts(good, pack):
-    # CONFLICT that only restates CHRONICLE trips gate 1.
+# ------------------------------------------------------- repetition (5 parts)
+def test_repetition_across_five_parts(good, pack):
+    # CONFLICT that only restates DEVELOPMENT trips gate 1.
     bad = copy.deepcopy(good)
-    bad["conflict"] = bad["chronicle"]
+    bad["conflict"] = bad["development"]
     ok, reason, gate = validate_article_json(bad, pack["facts"], pack)
     assert ok is False
     assert gate == "1"
-    assert reason == "section_repetition:chronicle:conflict"
+    assert reason == "section_repetition:development:conflict"
 
 
-def test_limitation_home_is_conflict_and_last_word(good, pack):
-    # Four limitation sentences in OPENING alone trip gate 1, even
-    # though the total outside CONFLICT + LAST WORD is what the old
-    # gate counted.
+def test_limitation_home_is_hidden_context(good, pack):
+    # Four limitation sentences in OPENING alone trip gate 1: the
+    # disclosure budget allows limitation sentences in Hidden
+    # Context only.
     from generators.json_validate import _gate_repetition
 
     bad = copy.deepcopy(good)
@@ -564,10 +662,72 @@ def test_limitation_home_is_conflict_and_last_word(good, pack):
     assert _gate_repetition(bad) == "limitation_restatement:opening"
 
 
-def test_differentiation_new_words(good, pack):
-    # LAST WORD that only repeats earlier parts adds no new words.
+def test_one_disclosure_rule(good, pack):
+    """The one-disclosure rule (5-part refactor): a disclosure in
+    Hidden Context passes; the same disclosure repeated in Conflict
+    or Unwritten fails."""
+    from generators.json_validate import _gate_repetition
+
+    # Baseline: the good fixture discloses once, in Hidden Context.
+    assert _gate_repetition(good, pack["facts"]) is None
+    disclosure = (" No news catalyst was identified in the feeds, and "
+                  "the pack also lacks >24h price history.")
+    # Repeated in CONFLICT fails — even though the words differ
+    # from the Hidden Context sentence, the disclosure budget
+    # allows exactly one home section.
+    in_conflict = copy.deepcopy(good)
+    in_conflict["conflict"] = (
+        in_conflict["conflict"] + disclosure)
+    assert _gate_repetition(in_conflict, pack["facts"]) == (
+        "limitation_restatement:conflict")
+    # Repeated in UNWRITTEN fails the same way.
+    in_unwritten = copy.deepcopy(good)
+    in_unwritten["unwritten"] = (
+        in_unwritten["unwritten"] + disclosure)
+    assert _gate_repetition(in_unwritten, pack["facts"]) == (
+        "limitation_restatement:unwritten")
+
+
+def test_cross_section_restatement_reworded(good, pack):
+    """A reworded restatement still cites the same snapshot keys:
+    a negated sentence in Conflict re-citing >= 2 keys the Hidden
+    Context disclosure cites fails, even though the sentence
+    detector does not flag it as a disclosure sentence."""
+    from generators.json_validate import _gate_repetition
+
+    # Hidden Context disclosure cites price + price_24h_ago: add a
+    # numbered disclosure sentence there, then restate it in
+    # Conflict with different words and no topic word.
+    art = copy.deepcopy(good)
+    art["hidden_context"] = art["hidden_context"] + (
+        " The listed $0.0408 from a day ago sits above the current "
+        "$0.0210, and the two do not reconcile.")
+    assert _gate_repetition(art, pack["facts"]) is None
+    art["conflict"] = art["conflict"] + (
+        " The $0.0210 close did not match the $0.0408 level from the "
+        "day before, and the gap was not small.")
+    assert _gate_repetition(art, pack["facts"]) == (
+        "cross_section_restatement:conflict")
+
+
+def test_disclosure_budget_caps_hidden_context(good, pack):
+    """Three disclosure sentences in Hidden Context itself fail:
+    the disclosure is stated once, proportionally."""
+    from generators.json_validate import _gate_repetition
+
     bad = copy.deepcopy(good)
-    bad["last_word"] = (
+    bad["hidden_context"] = bad["hidden_context"] + (
+        " No catalyst was named for the move, and no timeframe bounds "
+        "the session. No baseline shows the selling spent, and no "
+        "forecast follows from one session.")
+    assert _gate_repetition(bad, pack["facts"]) == (
+        "limitation_restatement:hidden_context")
+
+
+def test_differentiation_new_words(good, pack):
+    # UNWRITTEN that only repeats earlier parts adds no new words.
+    bad = copy.deepcopy(good)
+    bad["unwritten"] = (
         "The stance stays bearish: the token fell 48.8% to $0.0210 on "
         "below-average volume, far behind BTC and pinned near its "
         "session low, with sellers in control and buyers absent and "
@@ -575,16 +735,20 @@ def test_differentiation_new_words(good, pack):
     ok, reason, gate = validate_article_json(bad, pack["facts"], pack)
     assert ok is False
     assert gate == "4"
-    assert reason == "section_adds_no_new_info:last_word"
+    assert reason == "section_adds_no_new_info:unwritten"
 
 
 # ------------------------------------------------------- progression (v2)
 # The progression gate (gate 1 family): numbers must move forward,
 # not circle. Calibration fixtures — the v1 PYR Chronicles article
 # (version B, verbatim from
-# ~/workspace/your_files/sq-alpha-chronicles-test-pyr.md) MUST pass;
-# a deliberately repetitive article that rides the same three
-# numbers through all four parts MUST fail, even though synonym
+# ~/workspace/your_files/sq-alpha-chronicles-test-pyr.md, re-keyed
+# to the 5-part contract: the chronicle split into DEVELOPMENT
+# (chronological path) + HIDDEN CONTEXT (volume / BTC-relative /
+# missing data), the conflict split into bullish + bearish
+# paragraphs, LAST WORD renamed UNWRITTEN) MUST pass; a
+# deliberately repetitive article that rides the same three
+# numbers through all five parts MUST fail, even though synonym
 # swaps keep its word-overlap Jaccard below the old gate's cap.
 PYR_B = {
     "title": "An Idiosyncratic Collapse With Little Confirmation",
@@ -600,22 +764,32 @@ PYR_B = {
         "does not establish why the selling began or whether it has run "
         "its course. The central tension is between obvious relative "
         "weakness and an incomplete account of its cause."),
-    "chronicle": (
+    "development": (
         "Twenty-four hours earlier, the token was at $0.0408. Its "
         "session high of $0.047 came 20 hours ago; its session low of "
         "$0.019 followed 17 hours later, three hours ago. The current "
         "price is $0.021, placing it just 7.1% of the way up from the "
         "low across the observed $0.019\u2013$0.047 range. The path "
         "therefore records a steep retreat from the high, with little "
-        "distance recovered from the low so far. Reported 24-hour "
-        "volume was 500,000, compared with a seven-day average of "
-        "833,333, or 0.60 times that average. The token fell 48.8% over "
-        "the period while Bitcoin declined 1.7%, leaving the token "
-        "behind by 47.1 percentage points. That is not a close tandem "
-        "move: the token\u2019s weakness was distinctly more pronounced. "
-        "The snapshot closes the session near the low, though "
-        "volume below its recent average does not, by itself, tell "
-        "whether selling pressure is continuing or fading."),
+        "distance recovered from the low so far. The snapshot closes "
+        "the session near the low, though volume below its recent "
+        "average does not, by itself, tell whether selling pressure "
+        "is continuing or fading."),
+    "hidden_context": (
+        "Reported 24-hour volume was 500,000, compared with a "
+        "seven-day average of 833,333, or 0.60 times that average. "
+        "The token fell 48.8% over the period while Bitcoin declined "
+        "1.7%, leaving the token behind by 47.1 percentage points. "
+        "That is not a close tandem move: the token\u2019s weakness was "
+        "distinctly more pronounced.\n\n"
+        "A token-specific event is one possible explanation, but the "
+        "research names no news catalyst; the catalyst source beyond "
+        "RSS text is unavailable. The path beyond 24 hours, market "
+        "cap at move time, funding rates and open interest, holder "
+        "flows, order-book depth, and sub-hourly timing are also "
+        "unavailable. Those details could help distinguish a brief "
+        "dislocation from persistent pressure, but their absence is "
+        "not evidence for either outcome."),
     "conflict": (
         "The token\u2019s current price is above its session low and "
         "reported volume was below its seven-day average. Those facts "
@@ -623,19 +797,13 @@ PYR_B = {
         "evidence here of expanding participation. They do not "
         "demonstrate a recovery, but they argue against treating the "
         "observed decline alone as proof that pressure is still "
-        "accelerating. Against that, the token\u2019s fall dwarfed "
-        "Bitcoin\u2019s, and its position remains close to the bottom of "
-        "the session range. The divergence is a concrete sign of "
-        "relative weakness, while sub-average volume does not erase the "
-        "scale of the repricing.\n\nA token-specific event is one possible "
-        "explanation, but the research names no news catalyst; the "
-        "catalyst source beyond RSS text is unavailable. The path "
-        "beyond 24 hours, market cap at move time, funding rates and "
-        "open interest, holder flows, order-book depth, and sub-hourly "
-        "timing are also unavailable. Those details could help "
-        "distinguish a brief dislocation from persistent pressure, but "
-        "their absence is not evidence for either outcome."),
-    "last_word": (
+        "accelerating.\n\n"
+        "Against that, the token\u2019s fall dwarfed Bitcoin\u2019s, and "
+        "its position remains close to the bottom of the session "
+        "range. The divergence is a concrete sign of relative "
+        "weakness, while sub-average volume does not erase the scale "
+        "of the repricing."),
+    "unwritten": (
         "The bearish read remains in place unless a verified news "
         "catalyst, sourced beyond the RSS text, shows that the "
         "repricing was temporary and event-specific. That is the single "
@@ -653,8 +821,10 @@ PYR_B = {
 }
 
 # Same three numbers (48.8%, $0.0210, $0.5M) as the main material
-# of all four parts, reworded per part (synonym swaps keep the
+# of all five parts, reworded per part (synonym swaps keep the
 # word-overlap Jaccard below the old gate's cap), no new facts.
+# The missing-data sentence lives in Hidden Context now (its old
+# home, the conflict, would trip the one-disclosure rule).
 PYR_REPETITIVE = {
     "title": "A Collapse Told Four Times",
     "stance": "BEARISH",
@@ -668,7 +838,7 @@ PYR_REPETITIVE = {
         "sellers controlled the tape from the open, buyers never "
         "appeared, and the close at $0.0210 confirms the damage the "
         "48.8% figure already described."),
-    "chronicle": (
+    "development": (
         "The session began with the token holding value, then the "
         "selling arrived and did not let up. By the close the token had "
         "surrendered 48.8%, printing $0.0210 as the session's final "
@@ -678,6 +848,12 @@ PYR_REPETITIVE = {
         "The day's arc is a straight line from the open to $0.0210, a "
         "48.8% descent measured in $0.5M of trading, with no hour that "
         "broke the pattern or hinted at a turn."),
+    "hidden_context": (
+        "The pack also lacks >24h price history, so the slide cannot "
+        "be set against a longer trend. The three numbers are the "
+        "whole context here: a 48.8% move, a $0.0210 close, and $0.5M "
+        "of turnover behind them, with nothing else in the record to "
+        "set them against."),
     "conflict": (
         "The constructive case looks at the same tape and finds a "
         "possible floor: a token down 48.8% to $0.0210 on $0.5M of "
@@ -688,12 +864,10 @@ PYR_REPETITIVE = {
         "falls that far on that volume has shown sellers in command. "
         "Both readings argue from the identical three numbers, and "
         "neither can add a fourth: the 48.8% move, the $0.0210 close, "
-        "and the $0.5M behind them are the whole case, for and against. "
-        "The pack also lacks >24h price history, so the slide cannot be "
-        "set against a longer trend."),
-    "last_word": (
+        "and the $0.5M behind them are the whole case, for and against."),
+    "unwritten": (
         "The bearish read stands: the token fell 48.8% to $0.0210 on "
-        "$0.5M of volume, and nothing in the session contradicts that "
+        "$0.5M of volume, and nothing in the session argues against that "
         "damage. Watch the $0.0210 level: a reclaim of it on heavier "
         "volume would end the read. Until then the 48.8% decline and "
         "the $0.5M behind it are the story, and the story has not "
@@ -709,18 +883,20 @@ PYR_REPETITIVE = {
 
 def test_progression_gate_pyr_b_passes(pack):
     """Calibration (pass side): the v1 PYR Chronicles article
-    (version B) cites 9 distinct snapshot numbers, its chronicle
-    introduces 9 the opening did not cite, and no number appears in
-    more than one part — the progression gate must pass it, and the
-    full validation with it."""
+    (version B) cites 9 distinct snapshot numbers — its
+    development introduces 7 the opening did not cite, its hidden
+    context adds 2 more (change, BTC change; "47.1 percentage
+    points" cites no key — the percent matcher needs a "%") — and
+    the full validation with it."""
     from generators.json_validate import (
         _article_numbers, _cited_number_keys, _gate_progression)
 
     numbers = _article_numbers(pack["facts"])
-    assert _cited_number_keys(PYR_B["chronicle"], numbers) == {
-        "btc_change", "change", "high", "low", "price",
-        "price_24h_ago", "range_position_pct", "session_high",
-        "session_low"}
+    assert _cited_number_keys(PYR_B["development"], numbers) == {
+        "high", "low", "price", "price_24h_ago", "range_position_pct",
+        "session_high", "session_low"}
+    assert _cited_number_keys(PYR_B["hidden_context"], numbers) == {
+        "btc_change", "change"}
     assert _cited_number_keys(PYR_B["opening"], numbers) == set()
     assert _gate_progression(PYR_B, pack["facts"]) is None
     assert validate_article_json(PYR_B, pack["facts"], pack) == (
@@ -728,7 +904,7 @@ def test_progression_gate_pyr_b_passes(pack):
 
 
 def test_progression_gate_repetitive_fails(pack):
-    """Calibration (fail side): the same three numbers in all four
+    """Calibration (fail side): the same three numbers in all five
     parts, no new facts. The old Jaccard gate does NOT catch it
     (synonym swaps keep every pair below 0.45); the progression gate
     must fail it at full validation, gate 1, on the distinct floor
@@ -746,11 +922,11 @@ def test_progression_gate_repetitive_fails(pack):
 
 def test_progression_gate_anchor_number_in_all_parts_passes(pack):
     """Regression: the pyr_chronicle_good fixture cites its session
-    low in all four parts (a legitimate anchor: opening mentions it,
-    chronicle charts it, conflict argues from it, last word watches
-    it) while citing 13 distinct numbers overall. A per-number
-    spread cap would false-positive on it, so the gate judges
-    thinness, not recurrence."""
+    low in all five parts (a legitimate anchor: opening mentions it,
+    development charts it, hidden context positions it, conflict
+    argues from it, unwritten watches it) while citing 13 distinct
+    numbers overall. A per-number spread cap would false-positive
+    on it, so the gate judges thinness, not recurrence."""
     from generators.json_validate import (
         _article_numbers, _cited_number_keys, _gate_progression)
 
@@ -758,40 +934,45 @@ def test_progression_gate_anchor_number_in_all_parts_passes(pack):
     numbers = _article_numbers(pack["facts"])
     cited = {k: _cited_number_keys(good[k], numbers)
              for k in ARTICLE_SECTION_KEYS}
-    assert "low" in cited["opening"] and "low" in cited["chronicle"]
-    assert "low" in cited["conflict"] and "low" in cited["last_word"]
+    assert "low" in cited["opening"] and "low" in cited["development"]
+    assert "low" in cited["hidden_context"]
+    assert "low" in cited["conflict"] and "low" in cited["unwritten"]
     assert len(set().union(*cited.values())) == 13
     assert _gate_progression(good, pack["facts"]) is None
 
 
-def test_progression_gate_distinct_count_and_chronicle(pack):
+def test_progression_gate_distinct_count_and_hidden_context(pack):
     """The other two sub-rules, pinned directly: (a) an article
     citing only 4 distinct numbers fails the distinct floor even
-    when no number spans all four parts; (b) an article that clears
-    the floor but whose chronicle adds nothing new fails the
-    chronicle rule."""
+    when no number spans all five parts; (b) an article that clears
+    the floor but whose hidden context adds nothing new fails the
+    hidden-context rule."""
     from generators.json_validate import _gate_progression
 
     thin = {
         "opening": "The token fell 48.8% to $0.0210 on $0.5M of volume.",
-        "chronicle": ("The token opened at $0.0408, then fell 48.8% to "
-                      "$0.0210 on $0.5M of volume."),
+        "development": ("The token opened at $0.0408, then fell 48.8% to "
+                        "$0.0210 on $0.5M of volume."),
+        "hidden_context": "Volume was $0.5M.",
         "conflict": "The 48.8% fall is the whole story here.",
-        "last_word": "The token closed at $0.0210.",
+        "unwritten": "The token closed at $0.0210.",
     }
     assert _gate_progression(thin, pack["facts"]) == (
         "too_few_distinct_numbers:4")
-    restated_chronicle = {
+    restated_hidden_context = {
         "opening": ("The token fell 48.8% to $0.0210 on $0.5M of volume, "
                     "low $0.0190 high $0.0470."),
-        "chronicle": ("The token fell 48.8% to $0.0210 on $0.5M of "
-                      "volume, low $0.0190 high $0.0470, hour after "
-                      "hour."),
+        "development": ("The token fell 48.8% to $0.0210 on $0.5M of "
+                        "volume, low $0.0190 high $0.0470, hour after "
+                        "hour."),
+        "hidden_context": ("The token fell 48.8% to $0.0210 on $0.5M of "
+                           "volume, low $0.0190 high $0.0470, and the "
+                           "range stayed wide."),
         "conflict": "The 48.8% fall is the whole story here.",
-        "last_word": "The token closed at $0.0210.",
+        "unwritten": "The token closed at $0.0210.",
     }
-    assert _gate_progression(restated_chronicle, pack["facts"]) == (
-        "chronicle_adds_no_new_numbers")
+    assert _gate_progression(restated_hidden_context, pack["facts"]) == (
+        "hidden_context_adds_no_new_numbers")
 
 
 def test_progression_gate_scales_down_for_thin_snapshot():
@@ -802,23 +983,25 @@ def test_progression_gate_scales_down_for_thin_snapshot():
     thin_facts = {"price": 0.021, "change_24h": -48.8}
     article = {
         "opening": "The token fell 48.8% to $0.0210.",
-        "chronicle": "The token fell 48.8% to $0.0210.",
+        "development": "The token fell 48.8% to $0.0210.",
+        "hidden_context": "The token fell 48.8% to $0.0210.",
         "conflict": "The 48.8% fall is the whole story here.",
-        "last_word": "The token closed at $0.0210.",
+        "unwritten": "The token closed at $0.0210.",
     }
     assert _gate_progression(article, thin_facts) is None
     one_number = dict(article)
     one_number["opening"] = "The token fell 48.8%."
-    one_number["chronicle"] = "The token fell hard all session."
+    one_number["development"] = "The token fell hard all session."
+    one_number["hidden_context"] = "The token fell hard all session."
     one_number["conflict"] = "The fall is the whole story here."
-    one_number["last_word"] = "The token closed lower."
+    one_number["unwritten"] = "The token closed lower."
     assert _gate_progression(one_number, thin_facts) == (
         "too_few_distinct_numbers:1")
 
 
 # ------------------------------------------------------- §6.6a length retry
 # NOTE (Chronicles, Worker B): these two tests exercise
-# generate_longform's retry mechanics with a 4-part article. The §6
+# generate_longform's retry mechanics with a 5-part article. The §6
 # gates are still the 7-part versions in this checkout (Worker A is
 # re-keying them), so the gates are stubbed here — the tests verify
 # the retry prompts and the 1-call + 1-retry budget, not the gates.
@@ -883,17 +1066,17 @@ def test_generate_longform_retries_on_finish_reason_length(monkeypatch):
     assert result is not None
     assert calls["n"] == 2
     assert "500 words max" in calls["prompts"][1]
-    assert "keeping all 9 JSON keys" in calls["prompts"][1]
+    assert "keeping all 10 JSON keys" in calls["prompts"][1]
     # The long-form call carries the raised budget (3500 -> 6000,
     # 29 Nov: truncated VPS replies prove 3500 is just short).
     assert calls["max_tokens"] == [6000, 6000]
 
 
 def test_generate_longform_retry_keeps_full_length(monkeypatch):
-    """A CHRONICLE failure retries at the SAME length, naming the floor.
+    """A DEVELOPMENT failure retries at the SAME length, naming the floor.
 
     VPS 28-29 Nov shape: attempt 1 is a SAGA-style article whose
-    CHRONICLE runs 24 words (under the 30-word minimum); attempt 2
+    DEVELOPMENT runs 24 words (under the 30-word minimum); attempt 2
     is the full good article. The old "Fix ONLY that" retry shrank
     the whole article on LAYER/DODO/TFUEL (THESIS 44->25 words),
     failing a minimum attempt 1 had passed — so the retry must
@@ -920,11 +1103,11 @@ def test_generate_longform_retry_keeps_full_length(monkeypatch):
         token=dict(token, btc_change_24h=-1.7), closes=closes,
         volume_7d_avg=833333.33, btc_change=-1.7)
     short_chronicle = copy.deepcopy(good)
-    short_chronicle["chronicle"] = (
+    short_chronicle["development"] = (
         "The volume ratio of 2.495 signals heightened interest that "
         "often precedes further upside, implying that current demand "
         "could sustain the recent price appreciation well.")
-    assert len(short_chronicle["chronicle"].split()) == 24
+    assert len(short_chronicle["development"].split()) == 24
     calls = {"n": 0, "prompts": []}
 
     def fake_generate(prompt, system_prompt=None, category=None,
@@ -939,10 +1122,10 @@ def test_generate_longform_retry_keeps_full_length(monkeypatch):
     def gate(title, content, symbol=None):
         if not content:
             return False, "Empty content"
-        part = content.split("THE CHRONICLE\n\n")[1].split(
-            "\n\nTHE UNWRITTEN CONFLICT")[0]
+        part = content.split("THE DEVELOPMENT\n\n")[1].split(
+            "\n\nTHE HIDDEN CONTEXT")[0]
         if len(part.split()) < 30:
-            return False, "THE CHRONICLE too short"
+            return False, "THE DEVELOPMENT too short"
         return True, content
 
     monkeypatch.setattr(pg, "generate", fake_generate)
@@ -960,7 +1143,7 @@ def test_generate_longform_retry_keeps_full_length(monkeypatch):
     assert result is not None
     assert calls["n"] == 2
     retry = calls["prompts"][1]
-    assert "THE CHRONICLE too short" in retry
+    assert "THE DEVELOPMENT too short" in retry
     assert "SAME length" in retry
     assert "at least 30 words" in retry
     lo, hi = LONGFORM_TARGET_WORDS

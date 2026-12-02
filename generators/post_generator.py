@@ -503,17 +503,19 @@ def build_research_pack(token: Dict[str, Any], snapshot, category: str,
     }
 
 
-_ARTICLE_PART_KEYS = ("opening", "chronicle", "conflict", "last_word")
+_ARTICLE_PART_KEYS = ("opening", "development", "hidden_context",
+                      "conflict", "unwritten")
 _ARTICLE_PART_LABELS = (
     ("THE OPENING", "opening"),
-    ("THE CHRONICLE", "chronicle"),
+    ("THE DEVELOPMENT", "development"),
+    ("THE HIDDEN CONTEXT", "hidden_context"),
     ("THE UNWRITTEN CONFLICT", "conflict"),
-    ("THE LAST WORD", "last_word"),
+    ("THE UNWRITTEN", "unwritten"),
 )
 
 
 def _assemble_article_body(article: dict) -> str:
-    """The publishable body text of a validated article JSON: the 4
+    """The publishable body text of a validated article JSON: the 5
     parts joined with paragraph breaks only — no section labels.
     The labels live in the JSON contract and in the gates, never in
     what the reader sees (Chronicles v2)."""
@@ -522,7 +524,7 @@ def _assemble_article_body(article: dict) -> str:
 
 
 def _assemble_labelled_body(article: dict) -> str:
-    """The labelled form of the same 4 parts, for the text gate
+    """The labelled form of the same 5 parts, for the text gate
     (validate_longform) only: the gate splits the body on the
     uppercase labels, so it still sees the parts it checks. Never
     published."""
@@ -586,7 +588,7 @@ def build_longform_prompt(token: Dict[str, Any], category: str,
                           arc: "str | None" = None,
                           allowed_metaphors: "list | None" = None) -> str:
     """Build the user prompt for one long-form article (Chronicles
-    of the Market: the 4-part contract).
+    of the Market: the 5-part contract).
 
     Research pack as JSON + the part contracts (each part's job
     stated once) + the §3.1-style principles stated once + the §5
@@ -647,7 +649,7 @@ def build_longform_prompt(token: Dict[str, Any], category: str,
     memory_block = f"\nMEMORY: {pack['memory']}" if pack.get("memory") else ""
     impression_line = ""
     if require_question:
-        impression_line = ("\nTHE LAST WORD must close on a restrained "
+        impression_line = ("\nTHE UNWRITTEN must close on a restrained "
                            "observation or impression ending with a period "
                            "— never a question, never a reader-directed "
                            "interrogative.")
@@ -672,9 +674,9 @@ RESEARCH PACK (JSON — cite ONLY numbers from here):
 PRINCIPLES (each applies once):
 - Every part must add information no earlier part stated.
 - Every paragraph must move the story one step further, never restate a fact with different synonyms.
-- A limitation is stated once, in Part III or Part IV only.
-- Separate fact, interpretation, speculation: a fact is a RESEARCH PACK number; an interpretation is a read labeled by its reasons; speculation names the unknown and the specific datum that would resolve it, and belongs only in Part III and Part IV.
-- State a conclusion when the data supports it: the article argues the stance above — but the conclusion itself lives ONLY in THE LAST WORD, never inside the opening, the chronicle, or the conflict.
+- A limitation is stated once, in Hidden Context only.
+- Separate fact, interpretation, speculation: a fact is a RESEARCH PACK number; an interpretation is a read labeled by its reasons; speculation names the unknown and the specific datum that would resolve it, and belongs only in Hidden Context.
+- State a conclusion when the data supports it: the article argues the stance above — but the conclusion itself lives ONLY in THE UNWRITTEN, never inside the opening, the development, the hidden context, or the conflict.
 - Missing data is named specifically, from the MISSING list in the research pack — never "limited data" in the abstract.
 
 DATA ROLES — numbers enter the narrative by role, not by inventory:
@@ -688,12 +690,14 @@ NOT every number must enter the narrative — a number with no role stays out of
 LANGUAGE (brief §5 — devices used sparingly, never forced):
 {metaphor_line}
 - Banned: archaic or fake-Shakespearean language; forced king, empire, or war references; "In the ever-evolving landscape"; "That distinction matters"; repeating "It remains to be seen"; and the template habits the text gate rejects: "leaves room for", "size is not explanation", "in plain terms", "that gap prevents", "neither can be asserted", "go beyond the evidence", "that makes restraint", "a lack of analysis".
+- Also banned, the weighing and hedging habits the validator rejects: "taken at face value", "the available data suggests", "a restrained ... interpretation is ... possible", "the evidence supports a ... reading", "this does not necessarily indicate", "on one hand", "on the other hand". Show the two forces in prose and let them stand; never rank readings against each other.
 
-PARTS — {lo}-{hi} words total. Each part has one job; do that job and nothing else. One job per paragraph: a paragraph does exactly one job — never pack interpretation, missing data, and a conclusion into a single paragraph. Every part MUST be at least 30 words (THE LAST WORD at least 25) — count each part before replying; a shorter part fails validation:
-- THE OPENING (80-120 words, one paragraph): the most meaningful or most unusual verified event in the pack — never a mechanical price, percentage, or volume summary. Open on the central tension the event creates, without explaining everything yet.
-- THE CHRONICLE (150-220 words): verified events in chronological order, told from the research pack's path facts — the 24h-ago price, the session low and high with the hours at which each occurred, the position in the 24h range, volume vs its 7-day average, and performance vs BTC. When the snapshot or path facts are missing, write a shorter, restrained chronicle from the verified snapshot alone — never manufacture a timeline.
-- THE UNWRITTEN CONFLICT (150-220 words): the strongest evidence-supported positive reading AND the strongest evidence-supported cautious reading, developed in prose — no BULL or BEAR headings. Write it in two paragraphs: the first weighs the two readings; the second, on its own, names what the record cannot establish — never in the same paragraph as the interpretation, and never with a conclusion. Show the two forces in prose and let them stand: never label either side as "the X reading", never rank the interpretations against each other, and never close with an "on balance" verdict. The stance above is preserved; never manufacture certainty, and missing evidence never implies weakness.
-- THE LAST WORD (60-90 words): return to the tension the opening raised and close the reading — convey what the evidence means without lecturing, and leave the reader with one relevant thought to carry away. The condition that would prove the read wrong belongs here only when it helps the reader see what still needs proving, never as a report instruction. No new facts, no new numbers. Must end with terminal punctuation — a period, closing on a restrained observation or impression, never a question.{impression_line}
+PARTS — {lo}-{hi} words total. Each part has one job; do that job and nothing else. One job per paragraph: a paragraph does exactly one job — never pack interpretation, missing data, and a conclusion into a single paragraph. Every part MUST be at least 30 words (THE UNWRITTEN at least 25) — count each part before replying; a shorter part fails validation:
+- THE OPENING (60-100 words, one paragraph): the most meaningful or most unusual verified event in the pack — never a mechanical price, percentage, or volume summary. Open on the central tension the event creates, without explaining everything yet.
+- THE DEVELOPMENT (120-180 words): verified events in chronological order, told from the research pack's path facts — the 24h-ago price, the session low and high with the hours at which each occurred, and the sequence between them. Timestamps become sequence, not inventory: tell what happened first, what happened next, and where the session ended. When the snapshot or path facts are missing, write a shorter, restrained development from the verified snapshot alone — never manufacture a timeline.
+- THE HIDDEN CONTEXT (100-160 words): the numbers' home — volume vs its 7-day average, performance vs BTC, and the position in the 24h range — and the single home for any discrepancy or limitation in the record. A discrepancy is disclosed here once, proportionally, and nowhere else: state what does not reconcile and what it leaves unknown, then move on. Name missing data here, specifically, from the MISSING list in the research pack. No other part names a limitation.
+- THE UNWRITTEN CONFLICT (120-180 words): the strongest evidence-supported positive reading AND the strongest evidence-supported cautious reading, developed in prose — no BULL or BEAR headings. Write it in two paragraphs: the first makes the positive case, the second the cautious case. Reuse numbers only as brief pointers, never re-explained. Show the two forces in prose and let them stand: never label either side as "the X reading", never rank the interpretations against each other, and never close with an "on balance" verdict. The stance above is preserved; never manufacture certainty, and missing evidence never implies weakness.
+- THE UNWRITTEN (50-80 words): return to the tension the opening raised and close the reading — convey what the evidence means without lecturing, and leave the reader with one relevant thought to carry away. The condition that would prove the read wrong belongs here only when it helps the reader see what still needs proving, never as a report instruction. No new facts, no new numbers. Must end with terminal punctuation — a period, closing on a restrained observation or impression, never a question.{impression_line}
 - INVALIDATION (one sentence, JSON field only — never printed in the body, and not counted in the parts total): the single condition that would prove the stance wrong.
 
 RULES:
@@ -712,7 +716,7 @@ RULES:
 - Separate paragraphs with ONE blank line. Never write large text blocks.
 
 Reply with a single JSON object and nothing else:
-{{"title": "<article title, Title Case, no cashtag, <= 200 chars>", "stance": "{stance}", "opening": "<THE OPENING>", "chronicle": "<THE CHRONICLE>", "conflict": "<THE UNWRITTEN CONFLICT>", "last_word": "<THE LAST WORD>", "invalidation": "<the single condition that would prove the stance wrong, one sentence>", "headline": "<short punchy headline in natural Title Case, <= 90 chars>", "deck": "<one supporting sentence, <= 140 chars>"}}
+{{"title": "<article title, Title Case, no cashtag, <= 200 chars>", "stance": "{stance}", "opening": "<THE OPENING>", "development": "<THE DEVELOPMENT>", "hidden_context": "<THE HIDDEN CONTEXT>", "conflict": "<THE UNWRITTEN CONFLICT>", "unwritten": "<THE UNWRITTEN>", "invalidation": "<the single condition that would prove the stance wrong, one sentence>", "headline": "<short punchy headline in natural Title Case, <= 90 chars>", "deck": "<one supporting sentence, <= 140 chars>"}}
 Rules for the JSON: "stance" MUST be exactly "{stance}". "headline" uses the headline verb above when it carries a verb. "deck" names a catalyst only when the research pack names one, and then verbatim. No markdown fences, no prose outside the JSON object."""
     return prompt
 
@@ -736,6 +740,11 @@ _FIELD_REPAIR_REASONS = {
     "deck_names_catalyst_without_one": "deck",
     "deck_catalyst_not_verbatim": "deck",
     "mechanical_opening": "opening",
+    # The close is a single field too: a too-short, questioning or
+    # unterminated UNWRITTEN repairs by replacing only that field.
+    "unwritten_too_short": "unwritten",
+    "unwritten_has_question": "unwritten",
+    "unwritten_incomplete": "unwritten",
 }
 
 # Per-field repair instructions for the small repair prompt.
@@ -757,6 +766,10 @@ _FIELD_REPAIR_INSTRUCTIONS = {
         "summary, and never open with the cashtag followed by a move "
         "and a figure. Keep it about the same length as the original "
         "opening (at least 30 words)."),
+    "unwritten": (
+        "Write a replacement close of 50-80 words that returns to "
+        "the tension the opening raised, ends with a period, and "
+        "contains no question mark. No new facts, no new numbers."),
 }
 
 
@@ -823,7 +836,7 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
     question meaning is RETIRED for long-form (Chronicles round 2,
     point 3 — zyel's latest instruction overrides the experiment's
     question rule). The prompt reinforces the impression close, and
-    after validate_article_json passes, a LAST WORD carrying any "?"
+    after validate_article_json passes, a THE UNWRITTEN carrying any "?"
     (or not ending with ".") is rejected with 1 retry carrying the
     failure reason, then None. That check is defense in depth: the
     _gate_completeness rule in validate_article_json enforces the
@@ -896,7 +909,7 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
                 current_prompt = (
                     prompt + "\n\nYour previous reply was cut off before "
                     "finishing (finish_reason=length). Rewrite the article "
-                    "at 500 words max, keeping all 9 JSON keys.")
+                    "at 500 words max, keeping all 10 JSON keys.")
                 continue
             break
 
@@ -934,8 +947,8 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
             body_candidate = ""
             if isinstance(parsed, dict) and all(
                     k in parsed and isinstance(parsed[k], str)
-                    for k in ("opening", "chronicle", "conflict",
-                              "last_word")):
+                    for k in ("opening", "development", "hidden_context",
+                              "conflict", "unwritten")):
                 # The text gate validates the LABELLED form; the
                 # published body (assembled below, on success) has
                 # no labels.
@@ -967,23 +980,23 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
                         repair_field = _FIELD_REPAIR_REASONS[reason]
                         repair_article = parsed
                 elif (require_question
-                        and ("?" in str(parsed.get("last_word") or "")
-                             or not str(parsed.get("last_word") or "")
+                        and ("?" in str(parsed.get("unwritten") or "")
+                             or not str(parsed.get("unwritten") or "")
                              .strip().endswith("."))):
                     # Impression gate (experiment, round 2 point 3):
-                    # THE LAST WORD must close on a restrained
+                    # THE UNWRITTEN must close on a restrained
                     # impression ending with a period — never a
                     # question. Same 1-retry mechanism as every
                     # other failure. The _gate_completeness rule in
                     # validate_article_json enforces the same close
                     # unconditionally, so this branch is defense in
                     # depth for the experiment path.
-                    _lw = str(parsed.get("last_word") or "")
-                    last_reason = ("last_word_has_question"
+                    _lw = str(parsed.get("unwritten") or "")
+                    last_reason = ("unwritten_has_question"
                                    if "?" in _lw
-                                   else "last_word_incomplete")
+                                   else "unwritten_incomplete")
                     last_gate = "question"
-                    detail = ("THE LAST WORD must close on a restrained "
+                    detail = ("THE UNWRITTEN must close on a restrained "
                               "impression ending with a period, never a "
                               "question")
                 else:
@@ -1020,7 +1033,7 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
                     else:
                         article = parsed
                         title = title_candidate
-                        # Published body: the 4 parts with paragraph
+                        # Published body: the 5 parts with paragraph
                         # breaks only — the labels stay in the gate
                         # form above, never in what the reader sees.
                         # Same possessive cleanup validate_longform
@@ -1054,7 +1067,7 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
                 prompt + "\n\nYour previous reply failed validation: "
                 f"{detail}. Rewrite the FULL article at the SAME "
                 f"length — {lo}-{hi} words total, every part at "
-                "least 30 words (THE LAST WORD at least 25) — fixing "
+                "least 30 words (THE UNWRITTEN at least 25) — fixing "
                 "ONLY the named problem. Reply with the JSON object "
                 "again.")
             if lead_avoid:

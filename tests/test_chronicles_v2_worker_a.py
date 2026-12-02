@@ -61,8 +61,8 @@ def test_longform_prompt_carries_identity_north_star():
 
 # ------------------------------------------------------- no labels (point 1)
 def test_assembled_body_has_no_section_labels():
-    """Assembled body built from a valid 4-part fixture contains
-    none of the four labels (each asserted case-insensitively)."""
+    """Assembled body built from a valid 5-part fixture contains
+    none of the five labels (each asserted case-insensitively)."""
     import json
     from pathlib import Path
 
@@ -72,12 +72,14 @@ def test_assembled_body_has_no_section_labels():
               / "pyr_chronicle_good.json") as f:
         article = json.load(f)
     body = _assemble_article_body(article)
-    for label in ("THE OPENING", "THE CHRONICLE",
-                  "THE UNWRITTEN CONFLICT", "THE LAST WORD"):
+    for label in ("THE OPENING", "THE DEVELOPMENT",
+                  "THE HIDDEN CONTEXT", "THE UNWRITTEN CONFLICT",
+                  "THE UNWRITTEN"):
         assert label.lower() not in body.lower(), label
     assert body == "\n\n".join(article[k].strip() for k in
-                                ("opening", "chronicle", "conflict",
-                                 "last_word"))
+                                ("opening", "development",
+                                 "hidden_context", "conflict",
+                                 "unwritten"))
 
 
 def test_assembled_body_parts_still_validate():
@@ -143,8 +145,8 @@ def test_invalidation_missing_fails_completeness_gate():
     assert reason == "article_missing_field:invalidation"
 
 
-def test_last_word_job_is_literary_not_a_report():
-    """The Last Word job ties back to the opening, conveys the
+def test_unwritten_job_is_literary_not_a_report():
+    """The Unwritten job ties back to the opening, conveys the
     interpretation without lecturing, and leaves one thought; the
     invalidation trigger is a JSON-only field, never a report
     instruction in the close."""

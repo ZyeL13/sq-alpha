@@ -50,24 +50,26 @@ __all__ = [
 
 REQUIRED_FIELDS = ("event", "fact", "interpretation", "angle", "post")
 
-# Article JSON contract (Chronicles, spec §4.2): the 9 content keys
-# (title, stance + 4 parts + invalidation) plus headline + deck.
-# `deck` may be an empty string; every other field must be a
-# non-empty string. `invalidation` is validated present (gate 6b)
-# but is NEVER assembled into the published body (Chronicles v2).
+# Article JSON contract (Chronicles, spec §4.2, 5-part refactor):
+# the 10 content keys (title, stance + 5 parts + invalidation)
+# plus headline + deck. `deck` may be an empty string; every other
+# field must be a non-empty string. `invalidation` is validated
+# present (gate 6b) but is NEVER assembled into the published body
+# (Chronicles v2).
 ARTICLE_FIELDS = (
-    "title", "stance", "opening", "chronicle", "conflict",
-    "last_word", "invalidation", "headline", "deck",
+    "title", "stance", "opening", "development", "hidden_context",
+    "conflict", "unwritten", "invalidation", "headline", "deck",
 )
 ARTICLE_SECTION_KEYS = (
-    "opening", "chronicle", "conflict", "last_word",
+    "opening", "development", "hidden_context", "conflict", "unwritten",
 )
 # JSON key -> LONGFORM_SECTIONS label (for the shared word minimums).
 ARTICLE_SECTION_LABELS = {
     "opening": "THE OPENING",
-    "chronicle": "THE CHRONICLE",
+    "development": "THE DEVELOPMENT",
+    "hidden_context": "THE HIDDEN CONTEXT",
     "conflict": "THE UNWRITTEN CONFLICT",
-    "last_word": "THE LAST WORD",
+    "unwritten": "THE UNWRITTEN",
 }
 DECK_MAX_CHARS = 140
 
@@ -376,7 +378,7 @@ def _pack_missing(research_pack: dict) -> list:
 
 def _gate_completeness(article) -> "str | None":
     """Gate 6b: all keys present; deck may be empty, the rest
-    non-empty strings; THE LAST WORD >= 25 words, ending with a
+    non-empty strings; THE UNWRITTEN >= 25 words, ending with a
     period and containing no "?" anywhere (round 2, point 3: the
     close is a restrained observation/impression, never a
     question)."""
@@ -388,13 +390,13 @@ def _gate_completeness(article) -> "str | None":
     for key in ARTICLE_FIELDS:
         if key != "deck" and not article[key].strip():
             return f"article_empty_field:{key}"
-    last_word = article["last_word"].strip()
-    if len(last_word.split()) < LONGFORM_MIN_CONCLUSION_WORDS:
-        return "last_word_too_short"
-    if "?" in last_word:
-        return "last_word_has_question"
-    if not last_word.endswith("."):
-        return "last_word_incomplete"
+    unwritten = article["unwritten"].strip()
+    if len(unwritten.split()) < LONGFORM_MIN_CONCLUSION_WORDS:
+        return "unwritten_too_short"
+    if "?" in unwritten:
+        return "unwritten_has_question"
+    if not unwritten.endswith("."):
+        return "unwritten_incomplete"
     return None
 
 
@@ -416,6 +418,12 @@ def _gate_literary(article, snapshot_dict) -> "str | None":
 # "reading" is NOT banned ("overturn the unexplained part of this
 # reading" still passes) — only the weighing constructions below.
 # Case-insensitive substring match, like EDITORIAL_FORBIDDEN.
+# 5-part refactor: the owner's examples from the published ENA
+# article (2 Dec) join the list — "Taken at face value", "A
+# restrained positive interpretation is therefore possible", "The
+# evidence supports a neutral reading" — plus the "on one hand /
+# on the other hand" balance framing. The two variable-middled
+# constructions live in _WEIGHING_PATTERNS below.
 _WEIGHING_PHRASES = (
     "reading is stronger",
     "the most supportive reading",
@@ -436,20 +444,41 @@ _WEIGHING_PHRASES = (
     # alone so invalidation phrasing never false-positives here.
     "would count as stronger evidence",
     "stronger evidence of",
+    # Owner's examples (published ENA article, 2 Dec): hedging
+    # openers and balance framing that weigh without arguing.
+    "taken at face value",
+    "the available data suggests",
+    "this does not necessarily indicate",
+    "on one hand",
+    "on the other hand",
+)
+
+# Variable-middled weighing constructions (owner's examples):
+# "a restrained <adj> interpretation is <adv> possible" and
+# "the evidence supports a <adj> reading". Matched as regexes so
+# the reason names the wording actually used.
+_WEIGHING_PATTERNS = (
+    re.compile(r"a restrained [a-z ]+? interpretation is [a-z ]+? possible"),
+    re.compile(r"the evidence supports a [a-z ]+? reading"),
 )
 
 
 def _find_weighing_phrase(article) -> "str | None":
     """First weighing construction in the article body, or None.
 
-    Scans the four body sections only (title, headline, deck and
-    the JSON-only invalidation are not prose)."""
+    Scans the five body sections only (title, headline, deck and
+    the JSON-only invalidation are not prose). Substring phrases
+    return the phrase; regex patterns return the matched text."""
     text = "\n".join(str(article.get(k) or "")
                      for k in ARTICLE_SECTION_KEYS)
     lowered = text.lower()
     for phrase in _WEIGHING_PHRASES:
         if phrase in lowered:
             return phrase
+    for pattern in _WEIGHING_PATTERNS:
+        match = pattern.search(lowered)
+        if match:
+            return match.group(0)
     return None
 
 
@@ -644,28 +673,31 @@ def _cited_number_keys(content: str, numbers: dict) -> set:
 
 
 # The progression gate (gate 1 family): how many distinct snapshot
-# numbers the article cites, and whether the chronicle advances
-# them. Five distinct numbers is the floor a real chronicle clears
+# numbers the article cites, and whether the hidden context advances
+# them. Five distinct numbers is the floor a real article clears
 # easily (24h-ago price, low, high, range position, volume,
 # BTC-relative are six before the conflict even starts); three is
 # the shape of a restatement article that rides one move, one price
-# and one volume figure through all four parts. Both floors scale
+# and one volume figure through all five parts. Both floors scale
 # down when the snapshot itself carries fewer numbers, so a thin
 # pack can never make the gate unpassable.
 _MIN_DISTINCT_CITED_NUMBERS = 5
-_MIN_NEW_CHRONICLE_NUMBERS = 2
+_MIN_NEW_HIDDEN_CONTEXT_NUMBERS = 2
 
 
 def _gate_progression(article, snapshot_dict) -> "str | None":
     """Gate 1 (progression): the numbers must move forward, not
     circle. Fails when (a) the article cites fewer than 5 distinct
-    snapshot numbers overall, or (b) the chronicle introduces fewer
-    than 2 numbers the opening did not already cite. Synonym swaps
-    cannot pass it: a reworded restatement still cites the same
-    snapshot key, so it adds no new number.
+    snapshot numbers overall, or (b) the hidden context introduces
+    fewer than 2 numbers neither the opening nor the development
+    already cited. Synonym swaps cannot pass it: a reworded
+    restatement still cites the same snapshot key, so it adds no new
+    number. The "new numbers" requirement lives in Hidden Context
+    (the numbers' home) under the 5-part contract — Development is
+    judged on chronological narrative, not number count.
 
     Deliberately NOT a per-number spread cap: a session low or high
-    legitimately anchors all four parts of a rich article (the
+    legitimately anchors all five parts of a rich article (the
     pyr_chronicle_good fixture cites its low in every part while
     citing 13 distinct numbers overall), so a number recurring
     across parts is restatement only when the article is thin —
@@ -678,10 +710,11 @@ def _gate_progression(article, snapshot_dict) -> "str | None":
     required_distinct = min(_MIN_DISTINCT_CITED_NUMBERS, len(available))
     if len(distinct) < required_distinct:
         return f"too_few_distinct_numbers:{len(distinct)}"
-    new_possible = len(available - cited["opening"])
-    required_new = min(_MIN_NEW_CHRONICLE_NUMBERS, new_possible)
-    if len(cited["chronicle"] - cited["opening"]) < required_new:
-        return "chronicle_adds_no_new_numbers"
+    earlier = cited["opening"] | cited["development"]
+    new_possible = len(available - earlier)
+    required_new = min(_MIN_NEW_HIDDEN_CONTEXT_NUMBERS, new_possible)
+    if len(cited["hidden_context"] - earlier) < required_new:
+        return "hidden_context_adds_no_new_numbers"
     return None
 
 
@@ -691,16 +724,21 @@ def _split_paragraphs(text: str) -> list:
             if p.strip()]
 
 
-# One job per paragraph (Chronicles round 2, point 2): a paragraph
-# in the chronicle/conflict must not mix missing-data material with
-# a verdict, and a verdict lives only in THE LAST WORD. The markers
-# are structural phrasings, not the exact sentences Worker A bans
-# from the model's output — "conclusion rests", "supports a
-# bearish/bullish", "is the more" survive those bans, so the gate
-# still fires on whatever verdict wording remains. No per-paragraph
-# word cap: measured on the five v2 test articles, good chronicles
-# run 145-170 words while the packed conflicts run 173-186, so any
-# cap between them would overfit five samples by a few words.
+# One job per paragraph (Chronicles round 2, point 2; re-keyed
+# 5-part refactor): a paragraph in the opening, development or
+# conflict must not mix missing-data material with a verdict, and
+# a verdict lives only in THE UNWRITTEN. Limitation markers are
+# confined to Hidden Context — the single home for any discrepancy
+# or limitation — so the GALA v2 shape (a second conflict
+# paragraph naming what the record cannot establish) no longer
+# passes. The markers are structural phrasings, not the exact
+# sentences Worker A bans from the model's output — "conclusion
+# rests", "supports a bearish/bullish", "is the more" survive those
+# bans, so the gate still fires on whatever verdict wording
+# remains. No per-paragraph word cap: measured on the five v2 test
+# articles, good chronicles run 145-170 words while the packed
+# conflicts run 173-186, so any cap between them would overfit
+# five samples by a few words.
 _PARAGRAPH_LIMITATION_MARKERS = (
     "unavailable",
     "not identified",
@@ -712,6 +750,7 @@ _PARAGRAPH_LIMITATION_MARKERS = (
     "not established",
     "without those records",
     "absent from the data",
+    "unresolved evidence",
 )
 
 _PARAGRAPH_CONCLUSION_MARKERS = (
@@ -744,67 +783,138 @@ def _paragraph_markers(paragraph: str):
 
 
 def _gate_paragraph_jobs(article) -> "str | None":
-    """Gate 1 (one job per paragraph): in the chronicle and the
-    conflict, no paragraph may contain BOTH a limitation marker and
-    a conclusion marker (the PYR v2 conflict packed interpretation
-    + missing data + "the bearish conclusion rests on..." into one
-    ~184-word paragraph); no paragraph in either part may carry a
-    conclusion marker at all (the verdict lives only in THE LAST
-    WORD); and the conflict must run at least two paragraphs, so the
-    missing-data material cannot share a paragraph with the
-    interpretation. The GALA v2 conflict is the passing shape: one
-    paragraph weighing the readings, a second naming what the record
-    cannot establish."""
-    for key in ("chronicle", "conflict"):
-        for paragraph in _split_paragraphs(article[key]):
+    """Gate 1 (one job per paragraph, 5-part contract): in the
+    opening, development, hidden context and conflict, no paragraph
+    may contain BOTH a limitation marker and a conclusion marker
+    (the PYR v2 conflict packed interpretation + missing data +
+    "the bearish conclusion rests on..." into one ~184-word
+    paragraph); no paragraph in any of those parts may carry a
+    conclusion marker at all (the verdict lives only in THE
+    UNWRITTEN); limitation markers are confined to Hidden Context,
+    so a limitations paragraph in the opening, development or
+    conflict fails; and the conflict must run at least two
+    paragraphs, so the bullish and bearish cases cannot share one
+    paragraph. Uses .get() — tests call this gate with partial
+    articles (one part + one conflict)."""
+    for key in ("opening", "development", "hidden_context", "conflict"):
+        for paragraph in _split_paragraphs(article.get(key) or ""):
             limitations, conclusions = _paragraph_markers(paragraph)
             if limitations and conclusions:
                 return f"paragraph_mixed_jobs:{key}"
             if conclusions:
                 return f"conclusion_in_body:{key}"
-    if len(_split_paragraphs(article["conflict"])) < 2:
+            if key != "hidden_context" and limitations:
+                return f"limitation_outside_hidden_context:{key}"
+    if len(_split_paragraphs(article.get("conflict") or "")) < 2:
         return "conflict_single_paragraph"
     return None
 
 
-def _gate_repetition(article) -> "str | None":
-    """Gate 1: no part pair with content-word Jaccard > 0.45;
-    at most 4 limitation sentences outside CONFLICT + LAST WORD
-    (the allowed home for limitations), at most 2 inside any single
-    other part."""
-    sections = {k: article[k] for k in ARTICLE_SECTION_KEYS}
+# The one-disclosure rule (5-part refactor): a discrepancy or
+# limitation is disclosed in exactly one section — Hidden Context —
+# once, proportionally. The detector is the established limitation
+# detector (a negation word AND a limitation topic word in one
+# sentence) PLUS discrepancy phrasings the old detector was blind
+# to: the published ENA article restated its discrepancy as "the
+# path markers and range do not reconcile cleanly" and "the listed
+# prices themselves imply a different direction", neither of which
+# carries a negation + topic pair.
+_DISCREPANCY_RE = re.compile(
+    r"\b(?:reconcil\w*|contradict\w*|discrep\w*|mismatch\w*|"
+    r"incoheren\w*|inconsistent)\b|"
+    r"impl\w+ a different|points? the other",
+    re.IGNORECASE)
+
+
+def _disclosure_sentences(text: str) -> list:
+    """Sentences carrying a disclosure: a limitation sentence
+    (negation + topic word, spec §6.1) or a discrepancy phrasing
+    ("do not reconcile", "imply a different direction")."""
+    out = []
+    for sent in _SENTENCE_RE.split(text or ""):
+        stripped = sent.strip()
+        if not stripped:
+            continue
+        lowered = stripped.lower()
+        if _DISCREPANCY_RE.search(lowered):
+            out.append(stripped)
+        elif _NEG_RE.search(lowered) and _LIMIT_TOPIC_RE.search(lowered):
+            out.append(stripped)
+    return out
+
+
+def _gate_repetition(article, snapshot_dict=None) -> "str | None":
+    """Gate 1: no part pair with content-word Jaccard > 0.45; the
+    disclosure budget — discrepancy/limitation sentences live in
+    exactly one section (Hidden Context), at most 2 there; and a
+    cross-section restatement check — a negated sentence in another
+    section re-citing >= 2 of the snapshot keys the Hidden Context
+    disclosure cites fails even when reworded past the sentence
+    detector (a reworded restatement still cites the same keys).
+    The cross-section check needs the snapshot, so it runs only
+    when `snapshot_dict` is given (validate_article_json passes
+    it); direct calls without one still enforce the Jaccard and
+    budget rules."""
+    sections = {k: article.get(k, "") for k in ARTICLE_SECTION_KEYS}
     words = {k: _content_words(v) for k, v in sections.items()}
     keys = list(ARTICLE_SECTION_KEYS)
     for i in range(len(keys)):
         for j in range(i + 1, len(keys)):
             if _jaccard(words[keys[i]], words[keys[j]]) > 0.45:
                 return (f"section_repetition:{keys[i]}:{keys[j]}")
-    outside = 0
-    for key in ARTICLE_SECTION_KEYS:
-        if key in ("conflict", "last_word"):
+    disclosure = {k: _disclosure_sentences(sections[k]) for k in keys}
+    if snapshot_dict is not None:
+        numbers = _article_numbers(snapshot_dict)
+        home_keys = set()
+        for sent in disclosure["hidden_context"]:
+            home_keys |= _cited_number_keys(sent, numbers)
+        if home_keys:
+            # A negated sentence re-citing the disclosure's keys is
+            # a restatement even when reworded past the detector
+            # ("did not match the $0.1034 level" names no topic).
+            for key in keys:
+                if key == "hidden_context":
+                    continue
+                restated = set()
+                for sent in _SENTENCE_RE.split(sections[key] or ""):
+                    lowered = sent.lower()
+                    if (_NEG_RE.search(lowered)
+                            or " not " in f" {lowered} "
+                            or "n't" in lowered):
+                        restated |= _cited_number_keys(sent, numbers)
+                if len(restated & home_keys) >= 2:
+                    return f"cross_section_restatement:{key}"
+    for key in keys:
+        if key == "hidden_context":
             continue
-        hits = _limitation_sentences(sections[key])
-        if len(hits) > 2:
+        if disclosure[key]:
             return f"limitation_restatement:{key}"
-        outside += len(hits)
-    if outside > 4:
-        return "limitation_restatement:outside_conflict_last_word"
+    if len(disclosure["hidden_context"]) > 2:
+        return "limitation_restatement:hidden_context"
     return None
 
 
 def _gate_missing(article, research_pack) -> "str | None":
-    """Gate 3: CONFLICT or LAST WORD names >= 1 item from the
-    pack's missing list."""
-    text = (article["conflict"] + "\n" + article["last_word"]).lower()
-    for item in _pack_missing(research_pack):
+    """Gate 3: HIDDEN CONTEXT names >= 1 item from the pack's
+    missing list (named specifically, as before — only its HOME
+    moved, from conflict/last-word to Hidden Context). If the
+    pack's missing list is empty, the gate passes vacuously
+    (nothing to name) — NOTE: the old gate FAILED an empty list
+    (missing_data_not_named, the loop never matched); the vacuous
+    pass is the fix, recorded here."""
+    items = _pack_missing(research_pack)
+    if not items:
+        return None
+    text = (article.get("hidden_context") or "").lower()
+    for item in items:
         if item.lower() in text:
             return None
     return "missing_data_not_named"
 
 
 def _gate_differentiation(article) -> "str | None":
-    """Gate 4: all 4 parts present/non-empty with word minimums
-    (LAST WORD >= 25, the others >= 30); pairwise Jaccard <= 0.45;
+    """Gate 4: all 5 parts present/non-empty with word minimums
+    (UNWRITTEN >= 25, the others >= 30); pairwise Jaccard <= 0.45;
     each part adds >= 5 new content words vs all earlier parts
     (OPENING exempt)."""
     for key in ARTICLE_SECTION_KEYS:
@@ -812,9 +922,9 @@ def _gate_differentiation(article) -> "str | None":
         if not isinstance(text, str) or not text.strip():
             return f"missing_section:{key}"
         words = len(text.split())
-        if key == "last_word":
+        if key == "unwritten":
             if words < LONGFORM_MIN_CONCLUSION_WORDS:
-                return "last_word_too_short"
+                return "unwritten_too_short"
         elif words < LONGFORM_MIN_SECTION_WORDS:
             return f"section_too_short:{key}"
     words = {k: _content_words(article[k]) for k in ARTICLE_SECTION_KEYS}
@@ -859,7 +969,7 @@ def validate_article_json(article, snapshot_dict, research_pack):
     reason = _gate_unsupported(article, snapshot_dict, research_pack)
     if reason:
         return (False, reason, "2")
-    reason = _gate_repetition(article)
+    reason = _gate_repetition(article, snapshot_dict)
     if reason:
         return (False, reason, "1")
     reason = _gate_progression(article, snapshot_dict)

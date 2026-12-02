@@ -74,6 +74,22 @@ WEIGHING_CASES = [
      "reclaiming the start, or sustained outperformance?"),
     ("stronger evidence of",
      "A recovery would be stronger evidence of demand returning."),
+    # Owner's examples (published ENA article, 2 Dec — 5-part
+    # refactor): hedging openers and balance framing.
+    ("taken at face value",
+     "Taken at face value, the stated change points one way."),
+    ("the available data suggests",
+     "The available data suggests the move was modest."),
+    ("a restrained positive interpretation is therefore possible",
+     "A restrained positive interpretation is therefore possible."),
+    ("the evidence supports a neutral reading",
+     "The evidence supports a neutral reading of the session."),
+    ("this does not necessarily indicate",
+     "This does not necessarily indicate a turn."),
+    ("on one hand",
+     "On one hand, volume was thin."),
+    ("on the other hand",
+     "On the other hand, price held its low."),
 ]
 
 
