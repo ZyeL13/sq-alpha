@@ -1,0 +1,39 @@
+{
+ "angle": null,
+ "catalyst": null,
+ "facts": {
+  "btc_change": 1.593,
+  "btc_relative": -1.4929999999999999,
+  "change_24h": 0.1,
+  "high": 0.1028,
+  "low": 0.0962,
+  "price": 0.1003,
+  "price_24h_ago": 0.1034,
+  "range_position": 0.6212121212121213,
+  "range_width_pct": 6.58025922233301,
+  "session_high": 0.1099,
+  "session_high_hours_ago": 12,
+  "session_low": 0.1034,
+  "session_low_hours_ago": 23,
+  "symbol": "ENA",
+  "volume_24h": 15892888.499806,
+  "volume_7d_avg": 14867719.852046715,
+  "volume_ratio": 1.0689526476124822
+ },
+ "memory": "You last wrote about $ENA on 27 Nov 2026 when it was +0.8% ($ENA is green, but BTC has the stronger showing: 0.797% versus 1.042%.). Now it is +0.1%.",
+ "missing": {
+  "fillable": [
+   "news catalyst"
+  ],
+  "unavailable": [
+   ">24h price history",
+   "market cap at move time",
+   "funding rates and open interest",
+   "holder flows",
+   "order-book depth",
+   "sub-hourly timing",
+   "catalyst source beyond RSS text"
+  ]
+ },
+ "stance": "NEUTRAL"
+}

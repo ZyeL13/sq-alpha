@@ -293,9 +293,9 @@ def _good_article(question=False):
         article = json.load(f)
     if question:
         article = copy.deepcopy(article)
-        last = article["last_word"].rstrip()
+        last = article["unwritten"].rstrip()
         assert last.endswith(".")
-        article["last_word"] = last[:-1] + "?"
+        article["unwritten"] = last[:-1] + "?"
     return article
 
 
@@ -315,7 +315,7 @@ def test_longform_impression_gate_retries_then_passes(monkeypatch):
     # carries the impression rule as its detail text.
     assert "never a question" in calls[1]
     # The first prompt already carries the impression line.
-    assert ("THE LAST WORD must close on a restrained observation or "
+    assert ("THE UNWRITTEN must close on a restrained observation or "
             "impression ending with a period" in calls[0])
 
 
@@ -339,7 +339,7 @@ def test_longform_require_question_false_is_todays_behavior(monkeypatch):
     assert result is not None
     assert len(calls) == 1
     # No question line in the prompt when the flag is off, and no
-    # impression line either — only the LAST WORD bullet states the
+    # impression line either — only the UNWRITTEN bullet states the
     # no-question rule.
     assert "one specific discussion question" not in calls[0]
     assert "must close on a restrained observation" not in calls[0]
@@ -354,7 +354,7 @@ def test_build_longform_prompt_impression_line_keeps_contracts():
     prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {},
                                    require_question=True)
     assert prompt.lower().count(
-        "the last word must close on a restrained observation or "
+        "the unwritten must close on a restrained observation or "
         "impression ending with a period") == 1
     assert "one specific discussion question" not in prompt.lower()
     # A's contract: each part job stated once, each §3.1 principle

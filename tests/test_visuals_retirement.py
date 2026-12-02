@@ -60,9 +60,10 @@ def _longform_draft():
         "headline": "PYR Collapses 48.8%",
         "deck": "No catalyst found in the data.",
         "opening": "Something fell apart.",
-        "chronicle": "The token fell.",
+        "development": "The token fell.",
+        "hidden_context": "Volume was thin.",
         "conflict": "Two readings remain.",
-        "last_word": "What is missing?",
+        "unwritten": "What is missing?",
     }
     return orch.Draft(
         content="body", fmt="longform", title=article["title"],

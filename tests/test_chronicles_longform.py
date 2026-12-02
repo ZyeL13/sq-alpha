@@ -1,11 +1,11 @@
-# tests/test_chronicles_longform.py — Chronicles 4-part long-form.
-"""Body assembly (v2: 4 parts, no labels), generate_longform re-key
+# tests/test_chronicles_longform.py — Chronicles 5-part long-form.
+"""Body assembly (5 parts, no labels), generate_longform re-key
 (section keys, truncation + length-preserving retry texts,
-impression gate on THE LAST WORD, lead-gate hook), and the
-finalize_draft banner path with a 4-part article JSON.
+impression gate on THE UNWRITTEN, lead-gate hook), and the
+finalize_draft banner path with a 5-part article JSON.
 
 The §6 gates (validate_longform, validate_article_json) are the
-REAL 4-part gates (Worker A landed them); the fixture
+REAL 5-part gates (5-part refactor); the fixture
 pyr_chronicle_good.json passes all of them. Only the LLM is
 stubbed. The lead gate is stubbed by default (its store must not
 be written during tests); the two real-module tests at the end
@@ -54,7 +54,7 @@ def _setup(monkeypatch, replies, lead=None, record=None):
     (title, first_sentence) -> (unique, stored) callable; default
     passes. `record` is a (title, first_sentence) callable;
     default appends to `recorded`. The §6 gates are the REAL
-    4-part gates. Returns (pg, calls, recorded) where `calls`
+    5-part gates. Returns (pg, calls, recorded) where `calls`
     collects the prompts and `recorded` the leads passed to record.
     """
     import generators.post_generator as pg
@@ -83,44 +83,49 @@ def _setup(monkeypatch, replies, lead=None, record=None):
 
 # ------------------------------------------------------- assembly + fixture
 def test_assemble_article_body_no_labels_parts_in_order(chronicle):
-    """Chronicles v2: the published body is the 4 parts joined with
-    paragraph breaks only — none of the four section labels appears
+    """Chronicles v2: the published body is the 5 parts joined with
+    paragraph breaks only — none of the five section labels appears
     anywhere the reader sees (case-insensitive)."""
     from generators.post_generator import _assemble_article_body
 
     body = _assemble_article_body(chronicle)
-    for label in ("THE OPENING", "THE CHRONICLE",
-                  "THE UNWRITTEN CONFLICT", "THE LAST WORD"):
+    for label in ("THE OPENING", "THE DEVELOPMENT",
+                  "THE HIDDEN CONTEXT", "THE UNWRITTEN CONFLICT",
+                  "THE UNWRITTEN"):
         assert label.lower() not in body.lower(), label
     assert body.index(chronicle["opening"]) < body.index(
-        chronicle["chronicle"])
-    assert body.index(chronicle["chronicle"]) < body.index(
+        chronicle["development"])
+    assert body.index(chronicle["development"]) < body.index(
+        chronicle["hidden_context"])
+    assert body.index(chronicle["hidden_context"]) < body.index(
         chronicle["conflict"])
     assert body.index(chronicle["conflict"]) < body.index(
-        chronicle["last_word"])
+        chronicle["unwritten"])
     for old in ("THESIS", "WHAT HAPPENED", "WHY IT MATTERS", "BULL CASE",
                 "BEAR CASE", "LIMITS AND INVALIDATION", "CONCLUSION"):
         assert old not in body
     assert chronicle["opening"] in body
-    assert chronicle["last_word"] in body
+    assert chronicle["unwritten"] in body
 
 
 def test_chronicle_fixture_keys_and_bands(chronicle):
     from config import LONGFORM_TARGET_WORDS
 
     assert sorted(chronicle.keys()) == [
-        "chronicle", "conflict", "deck", "headline", "invalidation",
-        "last_word", "opening", "stance", "title"]
+        "conflict", "deck", "development", "headline", "hidden_context",
+        "invalidation", "opening", "stance", "title", "unwritten"]
     counts = {k: len(chronicle[k].split()) for k in
-              ("opening", "chronicle", "conflict", "last_word")}
-    assert 80 <= counts["opening"] <= 120, counts
-    assert 150 <= counts["chronicle"] <= 220, counts
-    assert 150 <= counts["conflict"] <= 220, counts
-    assert 60 <= counts["last_word"] <= 90, counts
+              ("opening", "development", "hidden_context", "conflict",
+               "unwritten")}
+    assert 60 <= counts["opening"] <= 100, counts
+    assert 120 <= counts["development"] <= 180, counts
+    assert 100 <= counts["hidden_context"] <= 160, counts
+    assert 120 <= counts["conflict"] <= 180, counts
+    assert 50 <= counts["unwritten"] <= 80, counts
     lo, hi = LONGFORM_TARGET_WORDS
     assert lo <= sum(counts.values()) <= hi, counts
-    assert chronicle["last_word"].rstrip().endswith(".")
-    assert "?" not in chronicle["last_word"]
+    assert chronicle["unwritten"].rstrip().endswith(".")
+    assert "?" not in chronicle["unwritten"]
     assert chronicle["stance"] == "BEARISH"
     assert len(chronicle["headline"]) <= 90
     assert len(chronicle["deck"]) <= 140
@@ -156,11 +161,12 @@ def test_generate_longform_success_records_lead(monkeypatch, chronicle):
     from generators.chronicles_identity import NAME, TAGLINE
 
     assert body.startswith(chronicle["opening"])
-    assert chronicle["last_word"].rstrip() in body
+    assert chronicle["unwritten"].rstrip() in body
     assert "Record: $0.0210 · -48.8% · $0.5M vol · 7.1% of range" in body
     assert body.rstrip().endswith(f"{NAME} — {TAGLINE}")
-    for label in ("THE OPENING", "THE CHRONICLE",
-                  "THE UNWRITTEN CONFLICT", "THE LAST WORD"):
+    for label in ("THE OPENING", "THE DEVELOPMENT",
+                  "THE HIDDEN CONTEXT", "THE UNWRITTEN CONFLICT",
+                  "THE UNWRITTEN"):
         assert label.lower() not in body.lower(), label
     # v2: the `invalidation` field is JSON-only — no "invalidat*"
     # substring anywhere in the published body, while the stashed
@@ -173,9 +179,7 @@ def test_generate_longform_success_records_lead(monkeypatch, chronicle):
     # The lead is recorded: title + first sentence of the opening.
     assert recorded == [(chronicle["title"],
                          "The session cut the token nearly in half "
-                         "while the wider market barely moved, and no "
-                         "catalyst was named in the feeds to explain "
-                         "the gap.")]
+                         "while the wider market barely moved.")]
     # LAST_DRAFT_META stashing unchanged (article + research pack).
     assert pg.LAST_DRAFT_META["article"] == chronicle
     assert pg.LAST_DRAFT_META["research_pack"]["stance"] == "BEARISH"
@@ -201,8 +205,8 @@ def test_generate_longform_cashtag_prepended_when_absent(monkeypatch,
 
 
 # ------------------------------------------------------- retry paths
-def test_generate_longform_truncation_retry_keeps_eight_keys(monkeypatch,
-                                                             chronicle):
+def test_generate_longform_truncation_retry_keeps_ten_keys(monkeypatch,
+                                                           chronicle):
     import json
 
     pg2, calls, _ = _setup(monkeypatch, [json.dumps(chronicle),
@@ -225,8 +229,9 @@ def test_generate_longform_truncation_retry_keeps_eight_keys(monkeypatch,
     assert result is not None
     assert len(calls["prompts"]) == 2
     assert "500 words max" in calls["prompts"][1]
-    assert "keeping all 9 JSON keys" in calls["prompts"][1]
+    assert "keeping all 10 JSON keys" in calls["prompts"][1]
     assert "11 JSON keys" not in calls["prompts"][1]
+    assert "keeping all 9 JSON keys" not in calls["prompts"][1]
     assert calls["max_tokens"] == [6000, 6000]
 
 
@@ -237,13 +242,13 @@ def test_generate_longform_validation_failure_length_preserving_retry(
     from config import LONGFORM_TARGET_WORDS
 
     short = copy.deepcopy(chronicle)
-    short["chronicle"] = (
+    short["development"] = (
         "The volume ratio of 2.495 signals heightened interest that "
         "often precedes further upside, implying that current demand "
         "could sustain the recent price appreciation well.")
-    assert len(short["chronicle"].split()) == 24
+    assert len(short["development"].split()) == 24
 
-    # The real text gate fails only the short-chronicle attempt,
+    # The real text gate fails only the short-development attempt,
     # on the part floor.
     pg, calls, _ = _setup(monkeypatch,
                            [json.dumps(short), json.dumps(chronicle)])
@@ -252,9 +257,9 @@ def test_generate_longform_validation_failure_length_preserving_retry(
     assert result is not None
     assert len(calls["prompts"]) == 2
     retry = calls["prompts"][1]
-    assert "THE CHRONICLE too short" in retry
+    assert "THE DEVELOPMENT too short" in retry
     assert "SAME length" in retry
-    assert ("every part at least 30 words (THE LAST WORD at least 25)"
+    assert ("every part at least 30 words (THE UNWRITTEN at least 25)"
             in retry)
     lo, hi = LONGFORM_TARGET_WORDS
     assert f"{lo}-{hi} words total" in retry
@@ -347,13 +352,13 @@ def test_generate_longform_opening_repair_keeps_headline(monkeypatch,
     assert "Rewrite the FULL article" not in repair
     assert calls["max_tokens"] == [6000, 2000]
     # The NEW opening is in the body; the mechanical one is gone;
-    # headline, title and last word are the attempt-1 values.
+    # headline, title and unwritten are the attempt-1 values.
     assert chronicle["opening"] in body
     assert _MECHANICAL_OPENING not in body
     assert pg.LAST_DRAFT_META["article"]["headline"] == \
         chronicle["headline"]
-    assert pg.LAST_DRAFT_META["article"]["last_word"] == \
-        chronicle["last_word"]
+    assert pg.LAST_DRAFT_META["article"]["unwritten"] == \
+        chronicle["unwritten"]
     assert title == chronicle["title"]
 
 
@@ -487,16 +492,59 @@ def test_generate_longform_deck_repair_keeps_opening(monkeypatch,
     assert pg.LAST_DRAFT_META["article"]["deck"] == chronicle["deck"]
 
 
+def test_generate_longform_unwritten_repair_keeps_opening(monkeypatch,
+                                                          chronicle):
+    """Field-targeted repair for unwritten_too_short (5-part
+    refactor): the retry asks for ONLY the unwritten; the
+    attempt-1 opening survives verbatim into the published body.
+
+    The text gate shadows the JSON reason in the live flow (a
+    24-word Unwritten fails validate_longform first, "THE
+    UNWRITTEN too short"), so — like the §6.6a retry tests — the
+    text gate is stubbed here and the test pins the repair
+    mechanics for the new reason, not the live gate order."""
+    import json
+
+    bad = copy.deepcopy(chronicle)
+    bad["unwritten"] = (
+        "The stance stays bearish: the token fell hard on thin volume, "
+        "far behind BTC and pinned near its low. Watch the open level "
+        "now.")
+    assert len(bad["unwritten"].split()) == 24
+    pg, calls, _ = _setup(
+        monkeypatch,
+        [json.dumps(bad),
+         json.dumps({"unwritten": chronicle["unwritten"]})])
+    monkeypatch.setattr(
+        pg, "validate_longform",
+        lambda title, content, symbol=None: (
+            (True, content) if content else (False, "Empty content")))
+    result = pg.generate_longform(PYR_TOKEN, "LOSERS", {},
+                                  snapshot=_snapshot())
+    assert result is not None
+    _, body = result
+    assert len(calls["prompts"]) == 2
+    repair = calls["prompts"][1]
+    assert "unwritten_too_short" in repair
+    assert "containing ONLY that field" in repair
+    assert '"unwritten"' in repair
+    assert "Rewrite the FULL article" not in repair
+    assert calls["max_tokens"] == [6000, 2000]
+    assert bad["opening"] in body
+    assert pg.LAST_DRAFT_META["article"]["unwritten"] == \
+        chronicle["unwritten"]
+
+
 # ------------------------------------------------------- impression gate
 def _question_variant(article, question):
     art = copy.deepcopy(article)
-    last = art["last_word"].rstrip()
+    last = art["unwritten"].rstrip()
     assert last.endswith(".")
-    art["last_word"] = last[:-1] + ("?" if question else ".")
+    art["unwritten"] = last[:-1] + ("?" if question else ".")
     return art
 
 
-def test_generate_longform_impression_gate_on_last_word(monkeypatch,
+def test_generate_longform_impression_gate_on_unwritten(monkeypatch,
                                                         chronicle):
     import json
 
@@ -509,12 +557,15 @@ def test_generate_longform_impression_gate_on_last_word(monkeypatch,
                                   require_question=True)
     assert result is not None
     assert len(calls["prompts"]) == 2
-    # Attempt 1 ends with a question: the completeness gate rejects
-    # it and the retry carries the reason.
-    assert "last_word_has_question" in calls["prompts"][1]
+    # Attempt 1 ends with a question: the text gate rejects it
+    # first ("THE UNWRITTEN has question" — the 5-part text gate
+    # enforces the no-question close, where the old gate accepted
+    # "?" as terminal punctuation and let the JSON gate report
+    # unwritten_has_question) and the retry carries that reason.
+    assert "THE UNWRITTEN has question" in calls["prompts"][1]
     assert "never a question" in calls["prompts"][1]
     # The first prompt already carries the impression line.
-    assert ("THE LAST WORD must close on a restrained observation or "
+    assert ("THE UNWRITTEN must close on a restrained observation or "
             "impression ending with a period" in calls["prompts"][0])
 
 
@@ -670,8 +721,8 @@ def test_generate_longform_lead_gate_absent_still_succeeds(monkeypatch,
 
 
 # ------------------------------------------------------- finalize_draft
-def test_finalize_draft_longform_four_part_banner(monkeypatch, chronicle):
-    """finalize_draft works unchanged with a 4-part article JSON:
+def test_finalize_draft_longform_five_part_banner(monkeypatch, chronicle):
+    """finalize_draft works unchanged with a 5-part article JSON:
     it reads headline/deck/stance only."""
     import schedulers.orchestrator as orch
     from schedulers.snapshot import CardSnapshot
@@ -720,11 +771,12 @@ def test_append_article_footer_record_plus_signature(chronicle):
     footered = _append_article_footer(
         _assemble_article_body(chronicle), PYR_TOKEN, facts)
     assert footered.startswith(chronicle["opening"])
-    assert chronicle["last_word"].rstrip() in footered
+    assert chronicle["unwritten"].rstrip() in footered
     assert "Record: $0.0210 · -48.8% · $0.5M vol · 7.1% of range" in footered
     assert footered.rstrip().endswith(f"{NAME} — {TAGLINE}")
-    for label in ("THE OPENING", "THE CHRONICLE",
-                  "THE UNWRITTEN CONFLICT", "THE LAST WORD"):
+    for label in ("THE OPENING", "THE DEVELOPMENT",
+                  "THE HIDDEN CONTEXT", "THE UNWRITTEN CONFLICT",
+                  "THE UNWRITTEN"):
         assert label.lower() not in footered.lower(), label
     assert "invalidat" not in footered.lower()
 

@@ -216,3 +216,45 @@ def get_fixture(name):
 def fixture_snapshot(name):
     """The CardSnapshot for a fixture name."""
     return get_fixture(name)["snapshot"]()
+
+
+# ------------------------------------------------------------------- ENA
+# Live-article regression fixture (5-part refactor, 2 Dec 2026):
+# the first published Chronicles article ($ENA, posted 2 Dec
+# 08:33:25 WIB) read like "a repetitive market audit in literary
+# costume". Its exact research pack and exact published article
+# were RECOVERED (not reconstructed) from Coarena's request
+# records — see ~/workspace/ena-refactor/ena_pack.json and
+# ena_article_published.json. The copies in tests/fixtures/ are
+# verbatim; the pack is the permanent regression fixture for the
+# 5-part contract (facts / stance / missing / catalyst / angle
+# verbatim — never refresh its market data). The published article
+# is the 4-part original: it validates TRUE under the old gates
+# and MUST fail the new ones (weighing language + the
+# one-disclosure rule).
+import json as _json
+from pathlib import Path as _Path
+
+_FIXTURE_DIR = _Path(__file__).parent / "fixtures"
+
+
+def ena_pack():
+    """The recovered ENA research pack (verbatim copy)."""
+    with open(_FIXTURE_DIR / "ena_pack.json") as f:
+        return _json.load(f)
+
+
+def ena_published_article():
+    """The published 4-part ENA article (verbatim copy)."""
+    with open(_FIXTURE_DIR / "ena_article_published.json") as f:
+        return _json.load(f)
+
+
+def ena_new_article():
+    """The 5-part ENA article regenerated 2 Dec 2026 in the
+    refactor re-test (gpt-6-luna, attempt 1, $0.0025) from the
+    recovered pack above — the first article the new contract
+    produced. Verbatim copy of
+    ~/workspace/ena-refactor/ena_article_new.json."""
+    with open(_FIXTURE_DIR / "ena_article_new.json") as f:
+        return _json.load(f)

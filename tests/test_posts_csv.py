@@ -134,7 +134,7 @@ def test_schedule_winner_longform_csv_row(tmp_path, monkeypatch):
     row = dict(zip(posts_csv.COLUMNS, rows[1]))
     assert row["symbol"] == "PYR"
     assert row["format"] == "longform"
-    assert row["prompt_version"] == "article-v1"
+    assert row["prompt_version"] == "article-v2"
     assert row["card_type"] == "banner:B"
     assert row["mode"] == "" and row["hypothesis"] == ""
     assert row["variable_tested"] == ""
@@ -145,7 +145,10 @@ def test_schedule_winner_longform_csv_row(tmp_path, monkeypatch):
         prompt_version="article-v1", csv_path=path, format="longform")
     with open(path) as f:
         rows = list(csv.reader(f))
-    row = dict(zip(posts_csv.COLUMNS, rows[1]))
+    # rows[2] is the row append_post_row just wrote (rows[1] is the
+    # scheduler row above): the writer echoes the version it is
+    # passed verbatim, it does not stamp the current config.
+    row = dict(zip(posts_csv.COLUMNS, rows[2]))
     assert row["format"] == "longform"
     assert row["prompt_version"] == "article-v1"
     assert row["card_type"] == "banner:B"
