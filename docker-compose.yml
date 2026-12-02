@@ -11,13 +11,6 @@ services:
       - .env
     environment:
       - TZ=Asia/Jakarta
-      # BlockRun proxy runs on the HOST (port 8402), not in this
-      # container — 127.0.0.1 inside the container is the container
-      # itself. host.docker.internal reaches the host (needs the
-      # extra_hosts mapping below on Linux).
-      - BLOCKRUN_API_URL=http://host.docker.internal:8402/v1/chat/completions
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     # State persisten — WAJIB bind-mount, kalau tidak, riwayat post, dedupe,
     # dan antrean hilang tiap container dibuat ulang dan bot bisa double-post.
     volumes:

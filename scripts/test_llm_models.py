@@ -5,8 +5,7 @@ market data (the same build_prompt + system prompt the pipeline uses),
 then print the results side by side: success rate, latency per request,
 and whether the content came back filled (not empty/null).
 
-Needs: .env keys for the providers under test + the BlockRun proxy
-running on the host (port 8402) if BlockRun is in the rotation.
+Needs: .env keys for the providers under test.
 
 Run from the repo root:
     python scripts/test_llm_models.py

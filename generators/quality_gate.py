@@ -20,7 +20,7 @@ REJECT_PATTERNS = [
     r"(?i)^hmm",
     r"(?i)let me check",
     r"(?i)hold on",
-    # Demo 2026-11-09 (BlockRun mistral): chain-of-thought returned as
+    # Demo 2026-11-09: chain-of-thought returned as
     # the "post" and passed the old gate. These cover its exact shapes:
     # "We need to produce a short post...", "I need to find an anomaly...",
     # "Let's draft:", "First line: ...", "Let's count approximate...",

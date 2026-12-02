@@ -36,7 +36,6 @@ def test_config_loads():
     assert config.DAILY_POST_LIMIT == 10
     assert config.DAILY_POST_TARGET == 10
     assert set(config.LLM_PROVIDERS) == {
-        "blockrun", "blockrun_llama", "blockrun_mistral",
         "groq", "deepseek", "nvidia_nim", "coarena_luna",
     }
     assert config.ALPHA_MAX_MCAP == 5_000_000
@@ -163,8 +162,8 @@ def test_quality_gate_rejects_reasoning_leak_and_accepts_valid():
     assert "Reasoning leak" in reason
 
 
-def test_llm_providers_enabled_blockrun_first(monkeypatch):
-    """Priority: BlockRun models (free proxy) > Groq (free).
+def test_llm_providers_enabled_luna_first(monkeypatch):
+    """Priority: Luna (Coarena, free tier) > Groq (free).
 
     DeepSeek is disabled until topped up; NVIDIA NIM is disabled until
     a live replacement model is verified. Keys are stubbed so the test
@@ -172,8 +171,8 @@ def test_llm_providers_enabled_blockrun_first(monkeypatch):
     """
     import llm
 
-    for name in ("blockrun", "blockrun_llama", "blockrun_mistral", "groq"):
+    for name in ("coarena_luna", "groq"):
         monkeypatch.setitem(llm.LLM_PROVIDERS[name], "api_key", "test-key")
     assert llm._get_providers_by_priority() == [
-        "blockrun", "blockrun_llama", "blockrun_mistral", "groq",
+        "coarena_luna", "groq",
     ]

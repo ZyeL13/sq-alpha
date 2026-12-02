@@ -5,8 +5,8 @@ Prints the selected style and the generated post for each case. Never
 posts, never touches post history, the queue, or the daily counter:
 it calls build_prompt() + llm.generate() directly, not generate_post().
 
-Needs: .env keys for the providers under test + the BlockRun proxy
-running (on the VPS). Run it there, not in this VM (no keys here).
+Needs: .env keys for the providers under test. Run it on the VPS,
+not in this VM (no keys here).
 
 Usage:
   python scripts/demo_editorial_v2.py               # live generations

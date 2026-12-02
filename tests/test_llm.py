@@ -11,12 +11,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 def test_config_models_are_current():
     import config
 
-    # BlockRun: exact model IDs from the proxy's /v1/models output —
-    # "free" alone is not a valid model ID.
-    assert config.LLM_PROVIDERS["blockrun"]["enabled"] is True
-    assert config.LLM_PROVIDERS["blockrun"]["model"] == "free/deepseek-v4-flash"
-    assert config.LLM_PROVIDERS["blockrun_llama"]["model"] == "free/llama-4-maverick"
-    assert config.LLM_PROVIDERS["blockrun_mistral"]["model"] == "free/mistral-large-3-675b"
+    # BlockRun removed 2026-12-02 (proxy deleted): no blockrun
+    # entries remain; Luna > Groq is the rotation.
+    assert "blockrun" not in config.LLM_PROVIDERS
+    assert "blockrun_llama" not in config.LLM_PROVIDERS
+    assert "blockrun_mistral" not in config.LLM_PROVIDERS
     assert config.LLM_PROVIDERS["groq"]["model"] == "openai/gpt-oss-120b"
     assert config.LLM_PROVIDERS["groq"]["enabled"] is True
     # gpt-oss is a reasoning model: reasoning eats the max_tokens budget,
@@ -50,7 +49,7 @@ def test_config_models_are_current():
 
 def _stub_keys(monkeypatch, llm):
     """Give the enabled providers keys so tests don't depend on env vars."""
-    for name in ("coarena_luna", "blockrun", "blockrun_llama", "blockrun_mistral", "groq"):
+    for name in ("coarena_luna", "groq"):
         monkeypatch.setitem(llm.LLM_PROVIDERS[name], "api_key", "test-key")
 
 
@@ -66,8 +65,8 @@ def _reset_coarena_state(monkeypatch, llm):
     monkeypatch.setattr(llm, "_request_history", defaultdict(list))
 
 
-def test_generate_tries_luna_before_blockrun_before_groq(monkeypatch):
-    """Step 1 (spec §5.2/§5.3): Luna first, then BlockRun, then Groq —
+def test_generate_tries_luna_before_groq(monkeypatch):
+    """Step 1 (spec §5.2/§5.3): Luna first, then Groq —
     on every category, since CATEGORY_PREFERRED is empty."""
     import llm
 
@@ -81,16 +80,14 @@ def test_generate_tries_luna_before_blockrun_before_groq(monkeypatch):
         seen_kwargs.append(kwargs)
         if provider == "coarena_luna":
             return None, "allowance exhausted"
-        if provider == "blockrun":
-            return None, "connection refused"
         return "$XYZ test post content", None
 
     monkeypatch.setattr(llm, "_call_provider", fake_call)
     result = llm.generate("prompt", category="ALPHA", use_cache=False)
     assert result == "$XYZ test post content"
-    assert tried == ["coarena_luna", "blockrun", "blockrun_llama"]
+    assert tried == ["coarena_luna", "groq"]
     # Default path passes no overrides (old fakes keep working).
-    assert seen_kwargs == [{}, {}, {}]
+    assert seen_kwargs == [{}, {}]
 
 
 def test_providers_without_api_key_are_skipped(monkeypatch):
@@ -109,7 +106,7 @@ def test_providers_without_api_key_are_skipped(monkeypatch):
     # With a key it rejoins the rotation (weight order).
     monkeypatch.setitem(llm.LLM_PROVIDERS["deepseek"], "api_key", "test-key")
     assert llm._get_providers_by_priority() == [
-        "coarena_luna", "blockrun", "blockrun_llama", "blockrun_mistral", "groq", "deepseek",
+        "coarena_luna", "groq", "deepseek",
     ]
 
 
@@ -207,9 +204,13 @@ def test_groq_payload_has_reasoning_params(monkeypatch):
     assert seen["json"]["max_tokens"] == 1800
 
 
-def test_blockrun_payload_has_no_reasoning_params(monkeypatch):
+def test_luna_payload_has_no_reasoning_params(monkeypatch):
+    """Only providers whose config carries reasoning keys forward
+    them (Groq). Luna's config has none, so its payload must not
+    carry reasoning_effort/include_reasoning."""
     import llm
 
+    _reset_coarena_state(monkeypatch, llm)
     seen = {}
 
     def fake_post(url, headers=None, json=None, timeout=None):
@@ -217,14 +218,14 @@ def test_blockrun_payload_has_no_reasoning_params(monkeypatch):
         return _fake_response("<post>$BTC test post content here, long enough ok</post>")
 
     monkeypatch.setattr(llm.requests, "post", fake_post)
-    content, error = llm._call_provider("blockrun", "prompt", "system", 1, 0)
+    content, error = llm._call_provider("coarena_luna", "prompt", "system", 1, 0)
     assert error is None
     assert "reasoning_effort" not in seen["json"]
     assert "include_reasoning" not in seen["json"]
 
 
 def test_response_without_post_tags_is_a_failure(monkeypatch):
-    """Demo 2026-11-09: BlockRun mistral returned bare chain-of-thought
+    """Demo 2026-11-09: a model returned bare chain-of-thought
     with no <post> tags. That must fail the attempt (retry/fallback),
     never be returned as post content."""
     import llm
@@ -264,7 +265,7 @@ def test_post_tags_are_extracted_and_reasoning_dropped(monkeypatch):
 
 
 def test_unknown_model_400_disables_like_410(monkeypatch):
-    """BlockRun proxy answers a dead model ID with HTTP 400, not 404/410
+    """A proxy answers a dead model ID with HTTP 400, not 404/410
     (2026-11-09: nvidia/deepseek-v4-flash). Same treatment: no retry,
     provider disabled until restart."""
     import llm
@@ -282,15 +283,15 @@ def test_unknown_model_400_disables_like_410(monkeypatch):
         )
 
     monkeypatch.setattr(llm.requests, "post", fake_post)
-    content, error = llm._call_provider("blockrun", "prompt", "system", 2, 0)
+    content, error = llm._call_provider("groq", "prompt", "system", 2, 0)
     assert content is None
     assert "400" in error
     assert len(calls) == 1  # no retry on a dead model
-    assert "blockrun" in llm._DISABLED_PROVIDERS
-    content, error = llm._call_provider("blockrun", "prompt", "system", 2, 0)
+    assert "groq" in llm._DISABLED_PROVIDERS
+    content, error = llm._call_provider("groq", "prompt", "system", 2, 0)
     assert content is None
     assert len(calls) == 1
-    assert "blockrun" not in llm._get_providers_by_priority()
+    assert "groq" not in llm._get_providers_by_priority()
 
 
 def test_empty_content_logs_finish_reason(monkeypatch, capsys):
@@ -350,10 +351,15 @@ def test_generate_specific_provider_only(monkeypatch):
 
 def test_429_marks_rate_limit_hit(monkeypatch):
     import time
+    from collections import defaultdict
 
     import llm
 
     monkeypatch.setattr(llm, "_RATE_LIMIT_HITS", {})
+    # _request_history is module state shared by every test in this
+    # file: reset it so this test's two attempts are not throttled
+    # by groq requests recorded by earlier tests.
+    monkeypatch.setattr(llm, "_request_history", defaultdict(list))
     monkeypatch.setattr(llm.time, "sleep", lambda s: None)
     _stub_keys(monkeypatch, llm)
     calls = []
@@ -375,10 +381,15 @@ def test_429_marks_rate_limit_hit(monkeypatch):
 
 def test_non_429_failure_does_not_mark(monkeypatch):
     import time
+    from collections import defaultdict
 
     import llm
 
     monkeypatch.setattr(llm, "_RATE_LIMIT_HITS", {})
+    # Same shared-history isolation as the 429 test above: without
+    # the reset, groq requests recorded by earlier tests in this
+    # file can fill the 10/min throttle and mark this call.
+    monkeypatch.setattr(llm, "_request_history", defaultdict(list))
     monkeypatch.setattr(llm.time, "sleep", lambda s: None)
     _stub_keys(monkeypatch, llm)
 
@@ -570,9 +581,9 @@ def test_luna_402_no_retry_sets_marker(monkeypatch, capsys):
     assert "COARENA_ALLOWANCE_EXHAUSTED" in out
     assert "reset_utc=" in out
     # Priority list skips Luna while the marker is active, so later
-    # drafts go straight to BlockRun/Groq.
+    # drafts go straight to Groq.
     assert "coarena_luna" not in llm._get_providers_by_priority()
-    assert llm._get_providers_by_priority()[0] == "blockrun"
+    assert llm._get_providers_by_priority()[0] == "groq"
     # The marker log fires once per UTC day: a second 402 attempt is
     # short-circuited without sending and without a second log line.
     content, error = llm._call_provider("coarena_luna", "prompt", "system", 2, 0)

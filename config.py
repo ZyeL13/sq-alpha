@@ -58,61 +58,14 @@ STABLE_BLACKLIST = {
 }
 
 # ========== MULTI LLM PROVIDERS ==========
-# Priority: BlockRun (free, local proxy) > Groq (free) > NVIDIA NIM (free).
+# Priority: Luna (Coarena, free tier) > Groq (free).
 # DeepSeek is OFF until topped up. Providers with an empty api_key are
 # skipped automatically (llm._get_providers_by_priority), so DeepSeek
 # also stays out of the rotation while its key is empty.
 LLM_PROVIDERS = {
-    # BlockRun (ClawRouter) local proxy — free models, wallet $0.
-    # The proxy must be running on the host (port 8402). Inside Docker
-    # 127.0.0.1 is the container itself, so set BLOCKRUN_API_URL to
-    # http://host.docker.internal:8402/v1/chat/completions (see
-    # docker-compose.yml). Model IDs are the exact IDs from the proxy's
-    # /v1/models output (2026-11-09, 14 free models) — "free" alone is
-    # NOT a valid model ID. Three entries = in-provider fallback:
-    # deepseek-v4-flash, then llama-4-maverick, then mistral-large-3.
-    "blockrun": {
-        "api_key": "not-needed",
-        "api_url": os.getenv(
-            "BLOCKRUN_API_URL", "http://127.0.0.1:8402/v1/chat/completions"
-        ),
-        "model": "free/deepseek-v4-flash",
-        "max_tokens": 555,
-        "temperature": 0.55,
-        "top_p": 0.9,
-        "requests_per_minute": 10,
-        "enabled": True,
-        "weight": 6,
-    },
-    "blockrun_llama": {
-        "api_key": "not-needed",
-        "api_url": os.getenv(
-            "BLOCKRUN_API_URL", "http://127.0.0.1:8402/v1/chat/completions"
-        ),
-        "model": "free/llama-4-maverick",
-        "max_tokens": 555,
-        "temperature": 0.55,
-        "top_p": 0.9,
-        "requests_per_minute": 10,
-        "enabled": True,
-        "weight": 5.5,
-    },
-    "blockrun_mistral": {
-        "api_key": "not-needed",
-        "api_url": os.getenv(
-            "BLOCKRUN_API_URL", "http://127.0.0.1:8402/v1/chat/completions"
-        ),
-        "model": "free/mistral-large-3-675b",
-        "max_tokens": 555,
-        "temperature": 0.55,
-        "top_p": 0.9,
-        "requests_per_minute": 10,
-        "enabled": True,
-        "weight": 5.25,
-    },
     # Coarena gpt-6-luna — free tier ($1/day account allowance, shared
     # with Dialectica; 10 req/min). Weight 7 puts Luna first, ahead of
-    # BlockRun (6) / Groq (5). Key goes in the VPS .env directly, never
+    # Groq (5). Key goes in the VPS .env directly, never
     # via chat (the Dialectica hsurr: surrogate path does not transfer
     # to the VPS). Empty key -> skipped by _get_providers_by_priority.
     "coarena_luna": {
@@ -186,9 +139,8 @@ LLM_PROVIDERS = {
 }
 
 # Category to preferred provider (tried first, then weight order).
-# Step 1 (spec §5.2): emptied — the old HOT/ALPHA/GAINERS/LOSERS ->
-# "blockrun" entries would have kept BlockRun ahead of Luna (weight 7)
-# on every category, so weight order governs now. The name stays:
+# Step 1 (spec §5.2): emptied — weight order governs now, so Luna
+# (weight 7) is tried first on every category. The name stays:
 # generate() reads it via .get(), so an empty dict is safe.
 CATEGORY_PREFERRED = {}
 
@@ -196,7 +148,6 @@ CATEGORY_PREFERRED = {}
 POST_MODE = "rebate"
 
 # ========== PIPELINE SETTINGS ==========
-COLLECTOR_INTERVAL = 60      # seconds between fetches
 PROCESSOR_WORKERS = 1        # number of processor threads
 # Operator target: max 10/day (Binance API ceiling is 100). Tunable via
 # .env (DAILY_POST_LIMIT=25) for temporary tests; a non-numeric value
@@ -247,13 +198,8 @@ except ValueError:
     SCHEDULE_BUFFER_MAX = 3
 SCHEDULE_BUFFER_MAX = max(1, SCHEDULE_BUFFER_MAX)
 
-# ========== DEDUPLICATION ==========
-DEDUP_TTL_HOURS = 12         # hours before token can repeat in same category
-
 # ========== COINGECKO CONFIG ==========
 COINGECKO_ENABLED = True
-COINGECKO_CACHE_TTL = 300    # seconds
-COINGECKO_RATE_LIMIT_SECONDS = 6
 
 # ========== RSS NEWS CONFIG ==========
 RSS_ENABLED = True
@@ -307,15 +253,6 @@ TOKEN_COOLDOWN_OVERRIDES = {
     "XRP": 8 * 3600,
     "DOGE": 8 * 3600,
 }
-
-# ========== QUEUE MANAGEMENT ==========
-MAX_PERSISTENT_QUEUE_SIZE = 200
-POST_EXPIRY_HOURS = 2
-TOKEN_EXPIRY_HOURS = 24
-MIN_POST_INTERVAL_SECONDS = 10
-
-# ========== SIMILARITY ==========
-SIMILARITY_THRESHOLD = 0.65
 
 # ========== DAILY TARGET ==========
 DAILY_POST_TARGET = 10  # soft limit (generation stops here; hard limit above is the backstop)
