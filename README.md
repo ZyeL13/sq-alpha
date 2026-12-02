@@ -1,126 +1,206 @@
-# Binance Square Auto Poster
+# sq-alpha
 
-Crypto content generator for Binance Square + Telegram.
+An automated poster for **Binance Square + Telegram** that turns live market
+data into short posts and long-form market chronicles — one `$cashtag` on
+the first line of every post, always.
 
-## Active Categories
-- 🔥 HOT (top volume, small move)
-- 🚀 GAINERS (up ≥ 3%)
-- 📉 LOSERS (down ≤ −3%)
-- 🐺 ALPHA (small cap, market cap < $5M and volume > $50k)
+> **Status: a living experiment, not a finished product.** The system posts
+> live every day and is being tuned in the open. Article generation passes
+> its pipeline checks 4 out of 5 times on the latest re-test (2 Dec 2026);
+> first-draft quality — mostly mechanical openings — is the known weak
+> point, and editorial quality is judged separately from pipeline success.
+> See [Experiment](#experiment-14-day-growth-test) for the current state.
 
-## LLM Providers
-Priority: **Luna (Coarena) → Groq**. DeepSeek and NVIDIA NIM are
-disabled; providers with an empty API key are skipped automatically.
-A provider that returns HTTP 404/410 (dead model) is skipped without
-retry and disabled until the process restarts. Each request times out
-after 30 seconds.
+## What it does
 
-- **Luna (Coarena, free tier)** — `gpt-6-luna`, $1/day account
-  allowance shared with Dialectica, 10 req/min. Tried first (weight
-  7); on allowance exhaustion (HTTP 402) it is skipped until 00:00
-  UTC and drafts go straight to Groq.
-- **Groq (free plan)** — `openai/gpt-oss-120b`. Reasoning model:
-  `reasoning_effort=low` + `max_tokens=1800` so its reasoning does
-  not eat the whole token budget and return empty content;
-  `include_reasoning=false` keeps the reasoning trace out of replies.
-- **NVIDIA NIM (off)** — `meta/llama-3.3-70b-instruct` retired
-  2026-08-26 (HTTP 410 Gone). No replacement has been verified live
-  yet — list the live models with
-  `curl https://integrate.api.nvidia.com/v1/models -H "Authorization: Bearer $NVIDIA_NIM_API_KEY"`,
-  set `model` to an ID from that output, and re-enable it.
-- **DeepSeek (off)** — `deepseek-flash`, pay per token. Re-enable in
-  `config.py` after topping up.
+1. **Collect** — Binance tickers + RSS news (CoinDesk, CoinTelegraph,
+   Decrypt, The Block, CryptoSlate), refreshed every 120 s. News older
+   than 1 hour is dropped; each article attaches to at most one token.
+2. **Classify & score** — every token lands in one category and is scored
+   before anything is written.
 
-API keys go in `.env` (see `.env.example`).
+   | Category | Rule |
+   |---|---|
+   | HOT | top-30 volume, move within ±1.5% |
+   | GAINERS | up ≥ 3% in 24 h |
+   | LOSERS | down ≥ 3% in 24 h |
+   | ALPHA | market cap < $5M and volume > $50k |
 
-Live model test (dry-run, never posts): `python scripts/test_llm_models.py`
-generates 10 posts per live provider from sample market data and prints
-success rate + latency side by side.
+   A post is generated when the weighted score is ≥ 0.35, or the
+   category's primary signal is ≥ 0.60. Weak tokens are skipped.
+3. **Draft pool (JIT)** — up to 5 drafts are generated per round, scored,
+   and the best one is scheduled. If the best draft scores below 50 the
+   round abstains instead of posting something weak.
+4. **Post** — posts go out 75–90 minutes apart (80 min base ±15% jitter),
+   chained off the last post. The daily counter resets at **07:00 WIB**;
+   state (queue, dedupe, counters, cache, logs) lives in Docker volumes,
+   so a container restart never loses it or double-posts.
 
-## Market-cap enrichment (ALPHA)
-Binance data has no market cap, so tokens are enriched before
-classification: CoinGecko first (one cached top-250 call per cycle),
-CoinMarketCap as an optional fallback when `CMC_API_KEY` is set.
-A token with unknown market cap is never classified as ALPHA.
+Every post carries exactly one `$cashtag`, first line — the Binance Square
+W2E rebate model. The cleaner keeps the first occurrence and the validator
+rejects anything else.
 
-## Scoring
-Every token is scored before a post is generated (`processors/score.py`).
-A post is generated when the weighted total is ≥ 0.35, or the
-category's primary signal is ≥ 0.60. Weak tokens are skipped and
-logged as `SCORE_REJECTED`.
+## LLM providers
 
-## News
-Market news is attached to tokens as a catalyst for the post
-(`collectors/rss_news.py`).
+Priority: **Luna → Groq**. A provider returning HTTP 404/410 (dead model)
+is disabled until restart; HTTP 429 marks a rate-limit hit. Each request
+times out after 30 s.
 
-- **Sources (RSS):** CoinDesk, CoinTelegraph, Decrypt (weight 1.0) and
-  The Block, CryptoSlate (weight 1.5 — crypto-native outlets with
-  original reporting). There is no official Binance announcements RSS,
-  so no announcement feed is included and announcement pages are not
-  scraped. Cache refreshes every **120 seconds**, 5 articles per source.
-- **Freshness:** timestamps are parsed from the feed (UTC). Articles
-  older than **1 hour** are dropped — a post should go out within 1 hour
-  of the event, not with yesterday's news.
-- **Matching (score-based, threshold 2.0):** a symbol in the title
-  scores 2.0, a full name/alias in the title 3.0; in the summary the
-  same signals score 1.0 / 2.0. Latin symbols match on word boundaries
-  (`$SOL` no longer matches "solution", `$ETH` no longer matches
-  "tether"/"method"); non-Latin symbols such as `$币安人生` still match
-  as substrings. Symbols that are also common English words (ONE, APT,
-  SOL, …) score half as plain words — only their `$CASHTAG` form or
-  full project name counts in full. Below threshold 2.0, no catalyst
-  is attached.
-- **Dedupe:** one article goes to exactly one token — the highest
-  scoring one. Used articles are recorded in `cache/news_dedup.json`
-  (24 h TTL) and are not attached again.
-- **Price context:** when a catalyst is attached, the token's price
-  and volume at that moment are snapshotted; the prompt compares them
-  with the price/volume at generation time.
-- **Review queue:** big news that matches no token (ETF, The Fed, SEC
-  lawsuits, major hacks, …) is queued in `cache/news_review.json`
-  (max 100 items) for manual review with a suggested cashtag. It is
-  never auto-posted.
+| Provider | Model | Status |
+|---|---|---|
+| **Luna** (Coarena, free tier) | `gpt-6-luna` | First, weight 7. $1/day account allowance shared with Dialectica, 10 req/min. On allowance exhaustion (HTTP 402) it is skipped until 00:00 UTC and drafts go straight to Groq. |
+| **Groq** (free plan) | `openai/gpt-oss-120b` | Fallback, weight 5. Reasoning model: `reasoning_effort=low` + `max_tokens=1800` so reasoning doesn't eat the whole budget; `include_reasoning=false` keeps the trace out of replies. |
+| DeepSeek | `deepseek-flash` | Off — pay per token, disabled until topped up. |
+| NVIDIA NIM | — | Off — no live-verified replacement model yet. |
 
-## Daily Limit
-Max **10 posts/day** (hard limit and soft target are both 10 — the
-Binance Square API ceiling of 100/day is not used; the bot was built
-to test that ceiling, not to post that much). Consecutive posts are
-scheduled **75–90 minutes apart** (80 min base ±15% jitter, chained
-off the last scheduled post), so 10 posts fit a 07:30–23:30 WIB window.
-When the limit is reached the pipeline sleeps until the reset at
-**07:00 WIB** and then resumes — it does not shut down.
+Providers with an empty API key are skipped automatically. Keys go in
+`.env` (see `.env.example`); never commit `.env`.
 
-## Installation
-```bash
-pip install -r requirements.txt
-cp .env.example .env
-# Edit .env with your API keys
-```
+## Editorial system
 
-## Usage
-```bash
-python main.py test      # test one post
-python main.py pipeline  # run full pipeline
-```
+### Long-form: *Records of an Unwritten Era*
 
-## Docker
-One container runs the whole pipeline (collector, processor, and poster
-are threads inside a single process).
+Articles are data-driven literary chronicles, not analyst reports —
+450–700 words in five sections, each with one job:
+
+| Section | Job |
+|---|---|
+| Opening | The event / anomaly that catches attention |
+| Development | Chronology of the market movement |
+| Hidden Context | Volume, BTC comparison, supporting data — and the *single* proportional disclosure when the data disagrees with itself |
+| Conflict | Bull vs bear as prose, numbers as pointers only |
+| The Unwritten | Editorial conclusion. Ends on an impression (`.`), never a question |
+
+Factual integrity is non-negotiable: every number must come from the
+research pack, no invented catalysts or causes. Generation runs through
+a **repair pipeline**: all ten validation gates are collected first,
+then one repair call per round fixes *all* known failures (max 1 full
+draft + 2 repair rounds). A **lead-uniqueness gate** keeps the last 5
+article openings distinct (content-word Jaccard ≤ 0.45, no shared
+opening 4-word sequence).
+
+No footer: the trailing `Record:` line and series signature were retired
+on 2 Dec 2026. No bot-generated images: PIL rendering was retired on
+29 Nov 2026 — articles publish cover-less and short posts text-only.
+The only visual is the avatar image added by hand in the Binance app.
+
+### Short-form: *The Unwritten Notes*
+
+Cryptic, philosophical observations — at most **280 characters**,
+one central metaphor, never explained, meaning drawn from verified
+market conditions. Notes never state prices, percentages, statistics,
+or direction. A metaphor registry picks one of six imagery families
+from the data relationship, with avoid-lists (family not repeated
+within 3, image not within 5):
+
+| Family | Images |
+|---|---|
+| Architecture | foundation, pillar, ruin |
+| Nature | root, storm, season, soil |
+| Time | clock, waiting, passing season |
+| Human condition | ambition, patience, trust |
+| Physics | gravity, pressure, balance |
+| Civilization | kingdom, legacy, civilization |
+
+The ticker is inserted **in code** (first, exactly one `$cashtag`) —
+never left to the model. Notes are text-only and are exempt from the
+experiment's question-per-post and checkable-number rules (owner
+decision, 2 Dec 2026). Kill switch: `NOTES_ENABLED` (default off).
+
+### Formats
+
+The rotation is count-based on `logs/posts.csv`, so a restart can't
+lose it: **Deep Signal** (long-form) → **Market Pulse** (40–90 words,
+headline fact + hook) → **Contrarian View** (opinion + falsifiable
+question) → **On-chain Watch** (numbers-first). Short-form posts close
+on one specific discussion question; long-form closes on an impression.
+Phase 2 format is a human decision via the `EXPERIMENT_FORMAT` env var
+— no winner logic lives in code.
+
+## Experiment: 14-day growth test
+
+Started 28 Nov 2026. Baseline (146 posts, 15–25 Nov): median **10 views**,
+**0 replies**. Success criteria, set before starting: median ≥ 20 across
+the 14 primary posts, ≥ 4 of 14 earning ≥ 1 reply.
+
+**Current live configuration (owner decision, 2 Dec 2026):**
+
+- `DAILY_POST_LIMIT=10` — posts flow through the day at ~80-minute gaps.
+- No morning window — the original `07:30–09:30 WIB` window was removed
+  the same day.
+
+The original design (1 post/day inside the morning window) ran 28 Nov –
+2 Dec. The Day-14 evaluation must split results at that change: pre-split
+(1/day + window) vs post-split (10/day, no window) — they are different
+regimes, not one dataset. The banner-vs-chart comparison is void (no
+bot visuals since 29 Nov); avatar-image coverage is recorded instead.
+
+Honest status, 2 Dec 2026: the 5-character re-test passed the pipeline
+gate (4/5 overall, 0 structural breaks) with editorial 2/5 pass; the
+lead gate was tested live the same day (5/5 pass) but does not catch
+shared 3-word openers like "On the chart,". A Haiku A/B the same day
+lost to Luna (1/4 vs 4/5 overall) — Haiku's hidden reasoning shares
+its completion budget and truncates. GPT Sol was tested as an
+article-only model (on par with Luna, ~12× slower); its wrapper is
+not built yet.
+
+Full charter and log: `sq-alpha-experiment-14day.md` in the workspace
+(not in this repo).
+
+## Configuration
+
+| Setting | Default | Notes |
+|---|---|---|
+| `DAILY_POST_LIMIT` | 10 | Hard daily cap; reset 07:00 WIB |
+| `NOTES_ENABLED` | `false` | Route short-form through Notes |
+| `VISUALS_ENABLED` | `false` | `true` restores PIL rendering (retired) |
+| `JIT_SCHEDULING` | `true` | `false` restores the pre-JIT path |
+| `DRAFT_POOL_SIZE` | 5 | Drafts per pool round (1–10) |
+| `SCHEDULE_BUFFER_MAX` | 3 | Max scheduled posts waiting ahead |
+| `ABSTAIN_THRESHOLD` | 50.0 | Best draft below this → no post |
+| `COARENA_SQALPHA_DAILY_CALLS` | 100 | Luna call-count cap per UTC day |
+| `EXPERIMENT_FORMAT` | — | Override the rotation format |
+| `LONGFORM_MAX_TOKENS` | 6000 | Full-article budget |
+| `LONGFORM_REPAIR_MAX_TOKENS` | 2000 | Per field-repair round |
+| `ARTICLE_PROMPT_VERSION` | `article-v2` | Stamped on long-form rows |
+
+Env changes need a container restart (`docker compose up -d`, no rebuild).
+`.env.example` documents every key.
+
+## Quickstart
+
 ```bash
 cp .env.example .env   # fill in your API keys first
 docker compose up -d --build
 docker compose logs -f
 ```
-State (queues, dedupe, post counter, cache, logs) lives in the
-`./storage`, `./cache`, and `./logs` bind mounts, so it survives container
-restarts. `.env` is passed via `env_file` and never copied into the image.
 
-## Tests
+One container runs the whole pipeline (collector, processor, and poster
+are threads inside a single process). State lives in the `./storage`,
+`./cache`, and `./logs` bind mounts. `.env` is passed via `env_file`
+and never copied into the image. Rollback is a backup restore +
+`docker compose up -d` — backups live next to the repo on the host
+(`~/sq-alpha-backup-<date>-<what>`).
+
+Local run:
+
 ```bash
-pip install -r requirements-dev.txt
-python -m pytest tests/ -q
+pip install -r requirements.txt
+cp .env.example .env   # fill in your API keys first
+python main.py test      # test one post (dry-run)
+python main.py pipeline  # run full pipeline
 ```
 
-## Configuration
-Edit `config.py` for thresholds, LLM providers, scoring weights,
-daily limit, etc.
+## Development
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest tests/ -q        # full suite (venv)
+ruff check --select F              # lint gate (F only; plain ruff has
+                                   # pre-existing repo-wide findings)
+```
+
+Conventions: one step per commit, tests green at each step; no major
+version upgrades without confirmation; never change the cashtag logic.
+`/tmp` on the dev box is small — run pytest with
+`TMPDIR=~/workspace/.pytest-tmp` if it fills up.
