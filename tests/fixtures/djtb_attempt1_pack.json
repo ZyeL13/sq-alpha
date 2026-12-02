@@ -1,0 +1,39 @@
+{
+ "angle": "anomaly",
+ "catalyst": null,
+ "facts": {
+  "btc_change": -1.015,
+  "btc_relative": 13.545,
+  "change_24h": 12.53,
+  "high": 4.9,
+  "low": 4.1,
+  "price": 4.67,
+  "price_24h_ago": 4.15,
+  "range_position": 0.7124999999999997,
+  "range_width_pct": 17.130620985010722,
+  "session_high": 4.84,
+  "session_high_hours_ago": 9,
+  "session_low": 4.13,
+  "session_low_hours_ago": 21,
+  "symbol": "DJTB",
+  "volume_24h": 612911.488,
+  "volume_7d_avg": 189441.96800000002,
+  "volume_ratio": 3.2353522003107567
+ },
+ "memory": null,
+ "missing": {
+  "fillable": [
+   "news catalyst"
+  ],
+  "unavailable": [
+   ">24h price history",
+   "market cap at move time",
+   "funding rates and open interest",
+   "holder flows",
+   "order-book depth",
+   "sub-hourly timing",
+   "catalyst source beyond RSS text"
+  ]
+ },
+ "stance": "BULLISH"
+}

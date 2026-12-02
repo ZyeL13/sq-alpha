@@ -1,0 +1,39 @@
+{
+ "angle": "anomaly",
+ "catalyst": null,
+ "facts": {
+  "btc_change": -1.119,
+  "btc_relative": -47.661,
+  "change_24h": -48.78,
+  "high": 0.047,
+  "low": 0.019,
+  "price": 0.021,
+  "price_24h_ago": 0.049,
+  "range_position": 0.0714285714285715,
+  "range_width_pct": 133.33333333333331,
+  "session_high": 0.049,
+  "session_high_hours_ago": 23,
+  "session_low": 0.021,
+  "session_low_hours_ago": 4,
+  "symbol": "PYR",
+  "volume_24h": 467346.743482,
+  "volume_7d_avg": 562831.6141155714,
+  "volume_ratio": 0.8303491342013269
+ },
+ "memory": null,
+ "missing": {
+  "fillable": [
+   "news catalyst"
+  ],
+  "unavailable": [
+   ">24h price history",
+   "market cap at move time",
+   "funding rates and open interest",
+   "holder flows",
+   "order-book depth",
+   "sub-hourly timing",
+   "catalyst source beyond RSS text"
+  ]
+ },
+ "stance": "BEARISH"
+}

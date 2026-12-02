@@ -1,0 +1,39 @@
+{
+ "angle": "anomaly",
+ "catalyst": null,
+ "facts": {
+  "btc_change": -1.119,
+  "btc_relative": 66.473,
+  "change_24h": 65.354,
+  "high": 2.25,
+  "low": 1.22,
+  "price": 2.1,
+  "price_24h_ago": 1.15,
+  "range_position": 0.854368932038835,
+  "range_width_pct": 49.047619047619044,
+  "session_high": 2.1,
+  "session_high_hours_ago": 0,
+  "session_low": 1.1,
+  "session_low_hours_ago": 5,
+  "symbol": "CREAM",
+  "volume_24h": 276098.07379,
+  "volume_7d_avg": 2056405.6420757142,
+  "volume_ratio": 0.1342624568522918
+ },
+ "memory": null,
+ "missing": {
+  "fillable": [
+   "news catalyst"
+  ],
+  "unavailable": [
+   ">24h price history",
+   "market cap at move time",
+   "funding rates and open interest",
+   "holder flows",
+   "order-book depth",
+   "sub-hourly timing",
+   "catalyst source beyond RSS text"
+  ]
+ },
+ "stance": "BULLISH"
+}

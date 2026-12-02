@@ -479,8 +479,8 @@ def test_generate_longform_splits_title_and_uses_longform_budget(monkeypatch):
     monkeypatch.setattr(pg, "validate_longform",
                         lambda t, c, symbol=None: (
                             (True, c) if c else (False, "Empty content")))
-    monkeypatch.setattr(pg, "validate_article_json",
-                        lambda a, f, p: (True, None, None))
+    monkeypatch.setattr(pg, "collect_article_failures",
+                        lambda a, f, p: [])
     monkeypatch.setattr(pg, "lead_is_unique",
                         lambda t, s, path=None: (True, None))
     monkeypatch.setattr(pg, "record_article_lead",
@@ -514,7 +514,7 @@ def test_generate_longform_splits_title_and_uses_longform_budget(monkeypatch):
     assert pg.LAST_DRAFT_META["research_pack"]["stance"] == "BEARISH"
 
 
-def test_generate_longform_retries_once_then_skips(monkeypatch):
+def test_generate_longform_failfast_on_heavily_broken_article(monkeypatch):
     import json
 
     import generators.post_generator as pg
@@ -527,7 +527,9 @@ def test_generate_longform_retries_once_then_skips(monkeypatch):
     def fake_generate(prompt, system_prompt=None, category=None,
                       max_tokens=None, **kw):
         calls["n"] += 1
-        # Missing keys every time: gate 6b fails on both attempts.
+        # A title-only reply is missing all five sections: §3.8
+        # step 2 fails fast to the short-form fallback — no repair
+        # call is spent on a heavily broken article.
         return json.dumps({"title": "KITE: 24h Read"})
 
     monkeypatch.setattr(pg, "generate", fake_generate)
@@ -536,7 +538,7 @@ def test_generate_longform_retries_once_then_skips(monkeypatch):
                          "finish_reason": "stop"})
 
     assert pg.generate_longform(token, "GAINERS", {}) is None
-    assert calls["n"] == 2
+    assert calls["n"] == 1
 
 
 # ------------------------------------------------------------------ config
