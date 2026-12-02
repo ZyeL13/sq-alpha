@@ -191,7 +191,7 @@ except ValueError:
 DRAFT_POOL_SIZE = max(1, min(10, DRAFT_POOL_SIZE))
 # Max scheduled posts waiting ahead (the next post + runway). The
 # processor/collector sleep when the buffer is full instead of
-# churning; scheduling stays chained 75-90 min apart.
+# churning; scheduling stays chained 51-69 min apart.
 try:
     SCHEDULE_BUFFER_MAX = int(os.getenv("SCHEDULE_BUFFER_MAX", "3"))
 except ValueError:

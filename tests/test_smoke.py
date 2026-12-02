@@ -89,7 +89,7 @@ def test_timing_delay_range():
     from schedulers.timing import get_post_delay, get_current_session
 
     assert get_current_session() in {"asia", "europe", "overlap", "us_late", "night"}
-    assert 4500 <= get_post_delay() <= 5400  # 75-90 min gap between posts
+    assert 3000 <= get_post_delay() <= 4200  # 51-69 min gap between posts
 
 
 def test_dedupe_roundtrip(tmp_path):
