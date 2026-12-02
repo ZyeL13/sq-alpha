@@ -150,7 +150,7 @@ def _get_providers_by_priority() -> list:
             continue
         # Luna allowance exhausted (402 or daily call-count cap):
         # skip until the next 00:00 UTC so drafts go straight to
-        # BlockRun/Groq with no per-draft 402 tax.
+        # Groq with no per-draft 402 tax.
         if provider == "coarena_luna" and _coarena_allowance_exhausted():
             continue
         providers.append((provider, cfg.get("weight", 1)))
@@ -333,8 +333,8 @@ def _call_provider(provider: str, user_prompt: str, system_prompt: str,
                 return None, f"Model gone (HTTP {response.status_code}) for {provider}"
 
             elif response.status_code == 400 and "unknown model" in response.text.lower():
-                # Dead model ID reported as 400, not 404/410 (BlockRun
-                # proxy, 2026-11-09: nvidia/deepseek-v4-flash). Retrying
+                # Dead model ID reported as 400, not 404/410 (seen
+                # 2026-11-09: nvidia/deepseek-v4-flash). Retrying
                 # is pointless — disable until restart like a 404/410.
                 _DISABLED_PROVIDERS.add(provider)
                 print(f"  ❌ HTTP 400: unknown model, "

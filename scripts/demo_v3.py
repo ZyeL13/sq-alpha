@@ -3,8 +3,8 @@
 card, and the payloads post_to_square() would send for each format.
 
 Prints everything, uploads NOTHING, publishes NOTHING. Safe to run
-anywhere; --live also calls generate_longform() (needs LLM keys or
-the BlockRun proxy — run that on the VPS).
+anywhere; --live also calls generate_longform() (needs LLM keys —
+run that on the VPS).
 
 Chart data is REAL Binance public data (24h ticker + 1h klines for
 BTCUSDT, no key). If the fetch fails, rendering is skipped with a

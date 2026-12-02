@@ -250,7 +250,7 @@ def test_generate_post_skips_without_calling_llm(monkeypatch):
 # --- quality gate: reasoning leaks from the VPS demo 2026-11-09 ---
 
 def test_validate_rejects_reasoning_leaks_from_demo():
-    """Verbatim BlockRun mistral outputs from the 2026-11-09 demo run.
+    """Verbatim reasoning-leak outputs from the 2026-11-09 demo run.
 
     Both were returned as the "post" and PASSED the old gate.
     """

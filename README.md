@@ -9,22 +9,16 @@ Crypto content generator for Binance Square + Telegram.
 - 🐺 ALPHA (small cap, market cap < $5M and volume > $50k)
 
 ## LLM Providers
-Priority: **BlockRun models → Groq**. DeepSeek and NVIDIA NIM are
+Priority: **Luna (Coarena) → Groq**. DeepSeek and NVIDIA NIM are
 disabled; providers with an empty API key are skipped automatically.
 A provider that returns HTTP 404/410 (dead model) is skipped without
 retry and disabled until the process restarts. Each request times out
 after 30 seconds.
 
-- **BlockRun (free)** — local ClawRouter proxy, three entries sharing
-  one proxy: `free/deepseek-v4-flash`, then `free/llama-4-maverick`,
-  then `free/mistral-large-3-675b` (exact IDs from the proxy's
-  `/v1/models` output — `free` alone is not a valid model ID).
-  The proxy must be running on the host (port 8402); make it
-  permanent with pm2/systemd. Inside Docker it is reached via
-  `host.docker.internal` (see `docker-compose.yml`); `127.0.0.1`
-  inside the container is the container itself, not the host, so
-  pointing the bot at `127.0.0.1:8402` from Docker fails with
-  "Connection refused".
+- **Luna (Coarena, free tier)** — `gpt-6-luna`, $1/day account
+  allowance shared with Dialectica, 10 req/min. Tried first (weight
+  7); on allowance exhaustion (HTTP 402) it is skipped until 00:00
+  UTC and drafts go straight to Groq.
 - **Groq (free plan)** — `openai/gpt-oss-120b`. Reasoning model:
   `reasoning_effort=low` + `max_tokens=1800` so its reasoning does
   not eat the whole token budget and return empty content;
