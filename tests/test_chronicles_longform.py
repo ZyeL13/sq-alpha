@@ -156,14 +156,15 @@ def test_generate_longform_success_records_lead(monkeypatch, chronicle):
     assert title == chronicle["title"]
     assert len(calls["prompts"]) == 1
     # v2: no section labels in the published body; the opening part
-    # leads, the last word closes the narrative — the v2 footer
-    # (record line + series signature) follows it.
+    # leads, the last word closes the narrative. Footer retired
+    # 2 Dec 2026 (owner): no record line, no series signature —
+    # the body ends with The Unwritten.
+    assert body.startswith(chronicle["opening"])
+    assert body.rstrip().endswith(chronicle["unwritten"].rstrip())
+    assert "Record:" not in body
     from generators.chronicles_identity import NAME, TAGLINE
 
-    assert body.startswith(chronicle["opening"])
-    assert chronicle["unwritten"].rstrip() in body
-    assert "Record: $0.0210 · -48.8% · $0.5M vol · 7.1% of range" in body
-    assert body.rstrip().endswith(f"{NAME} — {TAGLINE}")
+    assert f"{NAME} — {TAGLINE}" not in body
     for label in ("THE OPENING", "THE DEVELOPMENT",
                   "THE HIDDEN CONTEXT", "THE UNWRITTEN CONFLICT",
                   "THE UNWRITTEN"):
@@ -416,28 +417,22 @@ def test_generate_longform_opening_repair_needs_more_than_400_tokens(
     assert _MECHANICAL_OPENING not in body
 
 
-def test_generate_longform_unmapped_reason_keeps_full_rewrite(
+def test_generate_longform_stance_mismatch_fixed_deterministically(
         monkeypatch, chronicle):
-    """Unmapped reasons keep the existing full-rewrite retry exactly
-    as-is: stance_mismatch (gate 5, not in the repair map) retries
-    with the length-preserving full-article prompt at full
-    max_tokens."""
+    """stance_mismatch (audit §3.3) is fixed in code, never an LLM
+    call: the article's stance is overwritten with the pack stance
+    and the article publishes on the single full attempt."""
     import json
 
     bad = copy.deepcopy(chronicle)
     bad["stance"] = "BULLISH"
-    pg, calls, _ = _setup(
-        monkeypatch, [json.dumps(bad), json.dumps(chronicle)])
+    pg, calls, _ = _setup(monkeypatch, [json.dumps(bad)])
     result = pg.generate_longform(PYR_TOKEN, "LOSERS", {},
                                   snapshot=_snapshot())
     assert result is not None
-    assert len(calls["prompts"]) == 2
-    retry = calls["prompts"][1]
-    assert "stance_mismatch" in retry
-    assert "Rewrite the FULL article" in retry
-    assert "SAME length" in retry
-    assert "containing ONLY that field" not in retry
-    assert calls["max_tokens"] == [6000, 6000]
+    assert len(calls["prompts"]) == 1
+    assert calls["max_tokens"] == [6000]
+    assert pg.LAST_DRAFT_META["article"]["stance"] == "BEARISH"
 
 
 @pytest.mark.parametrize("repair_reply", [

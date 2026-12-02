@@ -1000,11 +1000,10 @@ def test_progression_gate_scales_down_for_thin_snapshot():
 
 
 # ------------------------------------------------------- §6.6a length retry
-# NOTE (Chronicles, Worker B): these two tests exercise
-# generate_longform's retry mechanics with a 5-part article. The §6
-# gates are still the 7-part versions in this checkout (Worker A is
-# re-keying them), so the gates are stubbed here — the tests verify
-# the retry prompts and the 1-call + 1-retry budget, not the gates.
+# NOTE (Chronicles): these two tests exercise generate_longform's
+# retry mechanics with a 5-part article. The §6 gates are stubbed
+# here — the tests verify the retry prompts and the retry budget,
+# not the gates.
 def _chronicle_good():
     return _load("pyr_chronicle_good.json")
 
@@ -1014,8 +1013,8 @@ def _stub_chronicle_gates(monkeypatch, pg):
         pg, "validate_longform",
         lambda title, content, symbol=None: (
             (True, content) if content else (False, "Empty content")))
-    monkeypatch.setattr(pg, "validate_article_json",
-                        lambda a, f, p: (True, None, None))
+    monkeypatch.setattr(pg, "collect_article_failures",
+                        lambda a, f, p: [])
     monkeypatch.setattr(pg, "lead_is_unique",
                         lambda t, s, path=None: (True, None))
     monkeypatch.setattr(pg, "record_article_lead",
@@ -1132,8 +1131,8 @@ def test_generate_longform_retry_keeps_full_length(monkeypatch):
     monkeypatch.setattr(pg, "is_similar_to_recent", lambda c: False)
     monkeypatch.setattr(pg, "add_to_recent", lambda c: None)
     monkeypatch.setattr(pg, "validate_longform", gate)
-    monkeypatch.setattr(pg, "validate_article_json",
-                        lambda a, f, p: (True, None, None))
+    monkeypatch.setattr(pg, "collect_article_failures",
+                        lambda a, f, p: [])
     monkeypatch.setattr(pg, "lead_is_unique",
                         lambda t, s, path=None: (True, None))
     monkeypatch.setattr(pg, "record_article_lead",

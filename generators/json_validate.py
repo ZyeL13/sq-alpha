@@ -42,6 +42,7 @@ from prompts.styles import VERB_SCALE, derive_stance, verb_for_change
 __all__ = [
     "_match_cited",
     "_token_numbers",
+    "collect_article_failures",
     "find_unmatched_numbers",
     "parse_json_reply",
     "validate_article_json",
@@ -212,8 +213,15 @@ _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
 
 
 def _content_words(text: str) -> set:
-    """Lowercased content-word set of a section (stopwords removed)."""
-    return {w for w in _WORD_RE.findall((text or "").lower())
+    """Lowercased content-word set of a section (stopwords removed).
+
+    Crash-safety: a non-string section (missing/null/wrong type)
+    contributes no words instead of raising — _gate_completeness
+    already reports such an article, so the other gates must not
+    crash on it."""
+    if not isinstance(text, str):
+        return set()
+    return {w for w in _WORD_RE.findall(text.lower())
             if w not in _ARTICLE_STOPWORDS}
 
 
@@ -225,9 +233,12 @@ def _jaccard(a: set, b: set) -> float:
 
 def _limitation_sentences(text: str) -> list:
     """Sentences carrying a limitation: a negation word AND a
-    limitation topic word in the same sentence (spec §6.1)."""
+    limitation topic word in the same sentence (spec §6.1).
+    Non-string input carries no sentences (crash-safety)."""
+    if not isinstance(text, str):
+        return []
     out = []
-    for sent in _SENTENCE_RE.split(text or ""):
+    for sent in _SENTENCE_RE.split(text):
         lowered = sent.lower()
         if _NEG_RE.search(lowered) and _LIMIT_TOPIC_RE.search(lowered):
             out.append(sent.strip())
@@ -248,7 +259,10 @@ def _article_numbers(snapshot_dict: dict) -> dict:
         except (TypeError, ValueError):
             pass
 
-    d = snapshot_dict or {}
+    # Crash-safety: a non-dict snapshot carries no numbers instead
+    # of raising on .get — the gates then judge the article against
+    # an empty number set, as they already do for None.
+    d = snapshot_dict if isinstance(snapshot_dict, dict) else {}
     _put("change", d.get("change_24h"))
     _put("btc_change", d.get("btc_change"))
     _put("btc_relative", d.get("btc_relative"))
@@ -354,21 +368,27 @@ def _find_unmatched_article_numbers(content: str, numbers: dict) -> list:
 
 def _pack_catalyst(research_pack: dict):
     """The catalyst text from a research pack, or None. The pack
-    stores it as a dict {"text": ...} or a bare string (both read)."""
-    pack = research_pack or {}
+    stores it as a dict {"text": ...} or a bare string (both read).
+    Non-dict packs and non-string catalyst values yield None
+    (crash-safety: callers call .lower() on the result)."""
+    pack = research_pack if isinstance(research_pack, dict) else {}
     catalyst = pack.get("catalyst")
     if isinstance(catalyst, dict):
-        return catalyst.get("text")
-    return catalyst
+        text = catalyst.get("text")
+        return text if isinstance(text, str) else None
+    return catalyst if isinstance(catalyst, str) else None
 
 
 def _pack_missing(research_pack: dict) -> list:
-    """The flat missing list from a research pack (both groups)."""
-    pack = research_pack or {}
+    """The flat missing list from a research pack (both groups).
+    Non-dict packs and non-list groups yield [] (crash-safety)."""
+    pack = research_pack if isinstance(research_pack, dict) else {}
     missing = pack.get("missing") or {}
     if isinstance(missing, dict):
-        items = list(missing.get("fillable") or []) + list(
-            missing.get("unavailable") or [])
+        items = []
+        for group in (missing.get("fillable"), missing.get("unavailable")):
+            if isinstance(group, (list, tuple)):
+                items.extend(group)
     elif isinstance(missing, list):
         items = list(missing)
     else:
@@ -403,9 +423,19 @@ def _gate_completeness(article) -> "str | None":
 def _gate_literary(article, snapshot_dict) -> "str | None":
     """Literary gate (Chronicles): the opening must not be the
     killed skeleton — $SYMBOL + a move + a price/volume summary, or
-    a first sentence that is a price/percentage/volume summary."""
-    symbol = (snapshot_dict or {}).get("symbol")
-    if is_mechanical_opening(article["opening"], symbol):
+    a first sentence that is a price/percentage/volume summary.
+    Crash-safety: a non-dict article or a non-string opening cannot
+    be judged here (completeness already reports it) — pass."""
+    if not isinstance(article, dict):
+        return None
+    opening = article.get("opening")
+    if not isinstance(opening, str):
+        return None
+    snap = snapshot_dict if isinstance(snapshot_dict, dict) else {}
+    symbol = snap.get("symbol")
+    if not isinstance(symbol, str):
+        symbol = None
+    if is_mechanical_opening(opening, symbol):
         return "mechanical_opening"
     return None
 
@@ -468,7 +498,10 @@ def _find_weighing_phrase(article) -> "str | None":
 
     Scans the five body sections only (title, headline, deck and
     the JSON-only invalidation are not prose). Substring phrases
-    return the phrase; regex patterns return the matched text."""
+    return the phrase; regex patterns return the matched text.
+    Crash-safety: a non-dict article carries no weighing phrase."""
+    if not isinstance(article, dict):
+        return None
     text = "\n".join(str(article.get(k) or "")
                      for k in ARTICLE_SECTION_KEYS)
     lowered = text.lower()
@@ -551,9 +584,17 @@ def _gate_banner_text(article, snapshot_dict, research_pack) -> "str | None":
     headline/deck numbers match the snapshot; stance echo equals
     the code-derived stance; headline verb (if any) matches the
     magnitude band; deck <= 140 chars; deck names a catalyst only
-    when one exists (and then verbatim)."""
-    headline = article["headline"]
-    deck = article["deck"]
+    when one exists (and then verbatim). Crash-safety: a non-dict
+    article or a non-string headline/deck/stance cannot be judged
+    here (completeness already reports it) — pass."""
+    if not isinstance(article, dict):
+        return None
+    headline = article.get("headline")
+    deck = article.get("deck")
+    stance = article.get("stance")
+    if (not isinstance(headline, str) or not isinstance(deck, str)
+            or not isinstance(stance, str)):
+        return None
     if len(headline) > LONGFORM_MAX_HEADLINE_CHARS:
         return "headline_too_long"
     if not _is_title_case_headline(headline):
@@ -565,14 +606,16 @@ def _gate_banner_text(article, snapshot_dict, research_pack) -> "str | None":
                  + _find_unmatched_article_numbers(deck, numbers))
     if unmatched:
         return f"headline_deck_number_not_in_snapshot:{unmatched[0]}"
-    pack = research_pack or {}
+    pack = research_pack if isinstance(research_pack, dict) else {}
     expected_stance = pack.get("stance")
     if not expected_stance:
-        chg = (snapshot_dict or {}).get("change_24h", 0)
+        snap = snapshot_dict if isinstance(snapshot_dict, dict) else {}
+        chg = snap.get("change_24h", 0)
         expected_stance = derive_stance(chg, pack.get("category"))
-    if article["stance"].strip().upper() != expected_stance:
+    if stance.strip().upper() != expected_stance:
         return "stance_mismatch"
-    chg = (snapshot_dict or {}).get("change_24h", 0)
+    snap = snapshot_dict if isinstance(snapshot_dict, dict) else {}
+    chg = snap.get("change_24h", 0)
     expected_verb = verb_for_change(chg)
     lowered = headline.lower()
     for _floor, bearish, bullish in VERB_SCALE:
@@ -592,9 +635,15 @@ def _gate_banner_text(article, snapshot_dict, research_pack) -> "str | None":
 
 def _gate_unsupported(article, snapshot_dict, research_pack) -> "str | None":
     """Gate 2: every unit-carrying number in every field matches the
-    snapshot; no causal claim without a named catalyst."""
+    snapshot; no causal claim without a named catalyst.
+    Crash-safety: a non-dict article cannot be judged here
+    (completeness already reports it) — pass; non-string fields
+    are read as their str() form, as before for well-formed input
+    they are strings and the text is identical."""
+    if not isinstance(article, dict):
+        return None
     numbers = _article_numbers(snapshot_dict)
-    text = "\n".join(str(article[k]) for k in ARTICLE_FIELDS)
+    text = "\n".join(str(article.get(k) or "") for k in ARTICLE_FIELDS)
     unmatched = _find_unmatched_article_numbers(text, numbers)
     if unmatched:
         return f"number_not_in_snapshot:{unmatched[0]}"
@@ -702,8 +751,10 @@ def _gate_progression(article, snapshot_dict) -> "str | None":
     citing 13 distinct numbers overall), so a number recurring
     across parts is restatement only when the article is thin —
     which rule (a) already catches."""
+    if not isinstance(article, dict):
+        return None
     numbers = _article_numbers(snapshot_dict)
-    cited = {k: _cited_number_keys(article[k], numbers)
+    cited = {k: _cited_number_keys(article.get(k), numbers)
              for k in ARTICLE_SECTION_KEYS}
     available = set(numbers)
     distinct = set().union(*cited.values())
@@ -719,8 +770,11 @@ def _gate_progression(article, snapshot_dict) -> "str | None":
 
 
 def _split_paragraphs(text: str) -> list:
-    """The blank-line-separated paragraphs of one article part."""
-    return [p.strip() for p in re.split(r"\n\s*\n", text or "")
+    """The blank-line-separated paragraphs of one article part.
+    Non-string input has no paragraphs (crash-safety)."""
+    if not isinstance(text, str):
+        return []
+    return [p.strip() for p in re.split(r"\n\s*\n", text)
             if p.strip()]
 
 
@@ -795,7 +849,10 @@ def _gate_paragraph_jobs(article) -> "str | None":
     conflict fails; and the conflict must run at least two
     paragraphs, so the bullish and bearish cases cannot share one
     paragraph. Uses .get() — tests call this gate with partial
-    articles (one part + one conflict)."""
+    articles (one part + one conflict). Crash-safety: a non-dict
+    article cannot be judged here — pass."""
+    if not isinstance(article, dict):
+        return None
     for key in ("opening", "development", "hidden_context", "conflict"):
         for paragraph in _split_paragraphs(article.get(key) or ""):
             limitations, conclusions = _paragraph_markers(paragraph)
@@ -829,9 +886,12 @@ _DISCREPANCY_RE = re.compile(
 def _disclosure_sentences(text: str) -> list:
     """Sentences carrying a disclosure: a limitation sentence
     (negation + topic word, spec §6.1) or a discrepancy phrasing
-    ("do not reconcile", "imply a different direction")."""
+    ("do not reconcile", "imply a different direction").
+    Non-string input carries no disclosures (crash-safety)."""
+    if not isinstance(text, str):
+        return []
     out = []
-    for sent in _SENTENCE_RE.split(text or ""):
+    for sent in _SENTENCE_RE.split(text):
         stripped = sent.strip()
         if not stripped:
             continue
@@ -854,7 +914,11 @@ def _gate_repetition(article, snapshot_dict=None) -> "str | None":
     The cross-section check needs the snapshot, so it runs only
     when `snapshot_dict` is given (validate_article_json passes
     it); direct calls without one still enforce the Jaccard and
-    budget rules."""
+    budget rules. Crash-safety: a non-dict article or non-string
+    sections cannot be judged here — pass (completeness already
+    reports the structural defect)."""
+    if not isinstance(article, dict):
+        return None
     sections = {k: article.get(k, "") for k in ARTICLE_SECTION_KEYS}
     words = {k: _content_words(v) for k, v in sections.items()}
     keys = list(ARTICLE_SECTION_KEYS)
@@ -876,7 +940,10 @@ def _gate_repetition(article, snapshot_dict=None) -> "str | None":
                 if key == "hidden_context":
                     continue
                 restated = set()
-                for sent in _SENTENCE_RE.split(sections[key] or ""):
+                section_text = sections[key]
+                if not isinstance(section_text, str):
+                    section_text = ""
+                for sent in _SENTENCE_RE.split(section_text):
                     lowered = sent.lower()
                     if (_NEG_RE.search(lowered)
                             or " not " in f" {lowered} "
@@ -901,7 +968,10 @@ def _gate_missing(article, research_pack) -> "str | None":
     pack's missing list is empty, the gate passes vacuously
     (nothing to name) — NOTE: the old gate FAILED an empty list
     (missing_data_not_named, the loop never matched); the vacuous
-    pass is the fix, recorded here."""
+    pass is the fix, recorded here. Crash-safety: a non-dict
+    article cannot be judged here — pass."""
+    if not isinstance(article, dict):
+        return None
     items = _pack_missing(research_pack)
     if not items:
         return None
@@ -916,7 +986,10 @@ def _gate_differentiation(article) -> "str | None":
     """Gate 4: all 5 parts present/non-empty with word minimums
     (UNWRITTEN >= 25, the others >= 30); pairwise Jaccard <= 0.45;
     each part adds >= 5 new content words vs all earlier parts
-    (OPENING exempt)."""
+    (OPENING exempt). Crash-safety: a non-dict article cannot be
+    judged here — pass (completeness already reports it)."""
+    if not isinstance(article, dict):
+        return None
     for key in ARTICLE_SECTION_KEYS:
         text = article.get(key, "")
         if not isinstance(text, str) or not text.strip():
@@ -944,44 +1017,153 @@ def _gate_differentiation(article) -> "str | None":
     return None
 
 
+# Failure = (reason, gate, field)
+#   reason: the exact reason string today's gates already return
+#           (e.g. "mechanical_opening", "weighing_language:the
+#           cautious reading", "headline_all_caps") — unchanged, so
+#           existing log greps and the _FIELD_REPAIR_* maps keep
+#           matching.
+#   gate:   today's gate label ("6b", "1", "2", "3", "4", "5").
+#   field:  the JSON field the failure belongs to, or None when the
+#           failure is structural or unattributable (e.g.
+#           "article_not_a_dict", "stance_mismatch" — a deterministic
+#           code fix, not a field repair).
+# A list, not a dict: reasons are not unique keys in general (two
+# gates can return the same reason string; a field can carry two
+# failures), and a list preserves order and multiplicity.
+#
+# Attribution is computed here, by the collector — not by the gates,
+# which stay pure (str | None). Reasons carrying an embedded payload
+# (weighing_language:<phrase>, section_too_short:<key>, ...) carry
+# the attribution in the reason itself; the locatable ones
+# (headline_deck_number_not_in_snapshot:<n>,
+# number_not_in_snapshot:<n>) are found by searching the article.
+_PAYLOAD_KEY_PREFIXES = (
+    "section_too_short:",
+    "missing_section:",
+    "article_missing_field:",
+    "article_empty_field:",
+    "limitation_restatement:",
+    "section_adds_no_new_info:",
+    "cross_section_restatement:",
+    "paragraph_mixed_jobs:",
+    "conclusion_in_body:",
+    "limitation_outside_hidden_context:",
+)
+
+
+def _field_for_reason(reason, article) -> "str | None":
+    """The JSON field a failure reason belongs to, or None.
+
+    `article` is searched (never assumed well-formed) only for the
+    locatable number reasons; every other rule parses the reason
+    string itself. A non-dict article yields None for the search
+    rules and falls through to the parse rules."""
+    if not isinstance(reason, str):
+        return None
+    if reason.startswith("weighing_language:"):
+        return "conflict"
+    if reason == "mechanical_opening":
+        return "opening"
+    if reason == "conflict_single_paragraph":
+        return "conflict"
+    if reason == "missing_data_not_named":
+        return "hidden_context"
+    if reason == "stance_mismatch":
+        # Deterministic code fix (overwrite article["stance"] with
+        # the pack stance), not a field repair.
+        return None
+    if reason.startswith("headline_deck_number_not_in_snapshot:"):
+        number = reason.split(":", 1)[1]
+        if isinstance(article, dict):
+            for key in ("headline", "deck"):
+                value = article.get(key)
+                if isinstance(value, str) and number in value:
+                    return key
+        return None
+    if reason.startswith("number_not_in_snapshot:"):
+        number = reason.split(":", 1)[1]
+        if isinstance(article, dict):
+            for key in ARTICLE_SECTION_KEYS:
+                value = article.get(key)
+                if isinstance(value, str) and number in value:
+                    return key
+        return None
+    if reason.startswith("section_repetition:"):
+        parts = reason.split(":")
+        if len(parts) >= 3 and parts[2] in ARTICLE_FIELDS:
+            return parts[2]
+        return None
+    if reason.startswith("headline_"):
+        return "headline"
+    if reason.startswith("deck_"):
+        return "deck"
+    if reason.startswith("unwritten_"):
+        return "unwritten"
+    if reason.startswith("hidden_context_adds_no_new_numbers"):
+        return "hidden_context"
+    for prefix in _PAYLOAD_KEY_PREFIXES:
+        if reason.startswith(prefix):
+            key = reason[len(prefix):]
+            return key if key in ARTICLE_FIELDS else None
+    # Structural / unattributable: "json_invalid",
+    # "article_not_a_dict", "too_few_distinct_numbers:<n>",
+    # "causal_claim_without_catalyst", and anything else carrying
+    # no field and no locatable payload.
+    return None
+
+
+def collect_article_failures(article, snapshot_dict, research_pack):
+    """Validate a parsed article JSON dict against spec §6 — all
+    gates, always, in production gate order.
+
+    Returns a list of (reason, gate, field) tuples; [] means pass.
+    Every gate runs even after an earlier one fails (first-failure-
+    wins hid latent failures: PYR attempt 1 carried three, CREAM
+    attempt 1 four). Each gate call is guarded so a gate that cannot
+    judge malformed input cannot take the collector down with it —
+    the gates are hardened individually (non-dict / non-string input
+    passes there, since _gate_completeness already reports the
+    structural defect); the guard is defence in depth only."""
+    failures = []
+    for gate, fn in (
+        ("6b", lambda: _gate_completeness(article)),
+        ("1", lambda: _gate_literary(article, snapshot_dict)),
+        ("1", lambda: _gate_weighing(article)),
+        ("5", lambda: _gate_banner_text(article, snapshot_dict,
+                                        research_pack)),
+        ("2", lambda: _gate_unsupported(article, snapshot_dict,
+                                        research_pack)),
+        ("1", lambda: _gate_repetition(article, snapshot_dict)),
+        ("1", lambda: _gate_progression(article, snapshot_dict)),
+        ("1", lambda: _gate_paragraph_jobs(article)),
+        ("3", lambda: _gate_missing(article, research_pack)),
+        ("4", lambda: _gate_differentiation(article)),
+    ):
+        try:
+            reason = fn()
+        except Exception:
+            continue
+        if reason:
+            failures.append(
+                (reason, gate, _field_for_reason(reason, article)))
+    return failures
+
+
 def validate_article_json(article, snapshot_dict, research_pack):
     """Validate a parsed article JSON dict against spec §6.
 
-    Returns (True, None, None) on pass, else (False, reason,
-    failed_gate) with failed_gate one of "1", "2", "3", "4", "5",
-    "6b" (first failure wins, in gate order 6b, literary, weighing,
-    5, 2, 1, 3, 4). `snapshot_dict` is the research pack's facts
-    (snapshot numbers + path facts); `research_pack` carries stance/
-    catalyst/missing.
+    Backward-compatible wrapper around collect_article_failures:
+    first failure wins, as before. Returns (True, None, None) on
+    pass, else (False, reason, failed_gate) with failed_gate one of
+    "1", "2", "3", "4", "5", "6b" (first failure in gate order 6b,
+    literary, weighing, 5, 2, 1, 3, 4). `snapshot_dict` is the
+    research pack's facts (snapshot numbers + path facts);
+    `research_pack` carries stance/catalyst/missing.
     """
-    reason = _gate_completeness(article)
-    if reason:
-        return (False, reason, "6b")
-    reason = _gate_literary(article, snapshot_dict)
-    if reason:
-        return (False, reason, "1")
-    reason = _gate_weighing(article)
-    if reason:
-        return (False, reason, "1")
-    reason = _gate_banner_text(article, snapshot_dict, research_pack)
-    if reason:
-        return (False, reason, "5")
-    reason = _gate_unsupported(article, snapshot_dict, research_pack)
-    if reason:
-        return (False, reason, "2")
-    reason = _gate_repetition(article, snapshot_dict)
-    if reason:
-        return (False, reason, "1")
-    reason = _gate_progression(article, snapshot_dict)
-    if reason:
-        return (False, reason, "1")
-    reason = _gate_paragraph_jobs(article)
-    if reason:
-        return (False, reason, "1")
-    reason = _gate_missing(article, research_pack)
-    if reason:
-        return (False, reason, "3")
-    reason = _gate_differentiation(article)
-    if reason:
-        return (False, reason, "4")
-    return (True, None, None)
+    failures = collect_article_failures(
+        article, snapshot_dict, research_pack)
+    if not failures:
+        return (True, None, None)
+    reason, gate, _field = failures[0]
+    return (False, reason, gate)

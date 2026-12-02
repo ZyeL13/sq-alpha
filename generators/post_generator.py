@@ -20,8 +20,8 @@ from prompts.styles import (
 from config import (LONGFORM_MAX_TOKENS, LONGFORM_REPAIR_MAX_TOKENS,
                     LONGFORM_TARGET_WORDS, NOTES_ENABLED, PROMPT_VERSION,
                     SHORTFORM_LONG_FORMAT_MAX_TOKENS)
-from generators.json_validate import (ARTICLE_FIELDS, parse_json_reply,
-                                      validate_article_json,
+from generators.json_validate import (ARTICLE_FIELDS, collect_article_failures,
+                                      parse_json_reply,
                                       validate_draft_json)
 # Lead gate (Chronicles, Worker A owns generators/article_leads):
 # the import is defensive so this module stays importable until
@@ -535,11 +535,15 @@ def _assemble_labelled_body(article: dict) -> str:
 
 
 def _append_article_footer(body: str, token, facts) -> str:
-    """Append the v2 article footer: the compact record line plus the
-    series signature (identity name + tagline). Wired at integration
-    (Chronicles v2): the footer is added AFTER validation — the gates
-    see the labelled form and the JSON — so its code-formatted
-    numbers are exact by construction and it never trips a gate."""
+    """RETIRED 2 Dec 2026 (owner): the footer is no longer appended
+    to published articles — the body ends with The Unwritten. Kept
+    (with generators/record_footer.py and its tests) for reference,
+    following the PIL-retirement convention; do not re-wire without
+    an explicit owner decision.
+
+    (Original behavior: append the v2 article footer — the compact
+    record line plus the series signature — AFTER validation, so the
+    gates see the labelled form and the JSON, never the footer.)"""
     record_line = _format_record_line(token, facts)
     signature = f"{CHRONICLES_NAME} — {CHRONICLES_TAGLINE}"
     lines = [line for line in (record_line, signature) if line]
@@ -696,13 +700,13 @@ PARTS — {lo}-{hi} words total. Each part has one job; do that job and nothing 
 - THE OPENING (60-100 words, one paragraph): the most meaningful or most unusual verified event in the pack — never a mechanical price, percentage, or volume summary. Open on the central tension the event creates, without explaining everything yet.
 - THE DEVELOPMENT (120-180 words): verified events in chronological order, told from the research pack's path facts — the 24h-ago price, the session low and high with the hours at which each occurred, and the sequence between them. Timestamps become sequence, not inventory: tell what happened first, what happened next, and where the session ended. When the snapshot or path facts are missing, write a shorter, restrained development from the verified snapshot alone — never manufacture a timeline.
 - THE HIDDEN CONTEXT (100-160 words): the numbers' home — volume vs its 7-day average, performance vs BTC, and the position in the 24h range — and the single home for any discrepancy or limitation in the record. A discrepancy is disclosed here once, proportionally, and nowhere else: state what does not reconcile and what it leaves unknown, then move on. Name missing data here, specifically, from the MISSING list in the research pack. No other part names a limitation.
-- THE UNWRITTEN CONFLICT (120-180 words): the strongest evidence-supported positive reading AND the strongest evidence-supported cautious reading, developed in prose — no BULL or BEAR headings. Write it in two paragraphs: the first makes the positive case, the second the cautious case. Reuse numbers only as brief pointers, never re-explained. Show the two forces in prose and let them stand: never label either side as "the X reading", never rank the interpretations against each other, and never close with an "on balance" verdict. The stance above is preserved; never manufacture certainty, and missing evidence never implies weakness.
+- THE UNWRITTEN CONFLICT (120-180 words): the strongest evidence-supported positive reading AND the strongest evidence-supported cautious reading, developed in prose — no BULL or BEAR headings. Write it in two paragraphs: the first makes the positive case, the second the cautious case. Inside a JSON string a paragraph break is the two characters `\\n\\n` — write the conflict as ONE string, `\"conflict\": \"<positive case>\\n\\n<cautious case>\"`. Reuse numbers only as brief pointers, never re-explained. Show the two forces in prose and let them stand: never label either side as "the X reading", never rank the interpretations against each other, and never close with an "on balance" verdict. The stance above is preserved; never manufacture certainty, and missing evidence never implies weakness.
 - THE UNWRITTEN (50-80 words): return to the tension the opening raised and close the reading — convey what the evidence means without lecturing, and leave the reader with one relevant thought to carry away. The condition that would prove the read wrong belongs here only when it helps the reader see what still needs proving, never as a report instruction. No new facts, no new numbers. Must end with terminal punctuation — a period, closing on a restrained observation or impression, never a question.{impression_line}
 - INVALIDATION (one sentence, JSON field only — never printed in the body, and not counted in the parts total): the single condition that would prove the stance wrong.
 
 RULES:
 - Use normal sentence capitalization throughout (the old lowercase rule does not apply to long-form: sentence starts are capitalized, titles are Title Case).
-- Headline must be Title Case: capitalize every major word (minor words like 'at', 'the', 'of' may stay lowercase) — never an all-lowercase headline like 'surges at the range edge', and never an ALL-CAPS word in the headline (write 'Collapses', not 'COLLAPSES'). State the fact with a hook, in plain verbs — no sensational shouting.
+- Headline must be Title Case: capitalize every major word (minor words like 'at', 'the', 'of' may stay lowercase) — never an all-lowercase headline like 'surges at the range edge', and never an ALL-CAPS word in the headline (write 'Collapses', not 'COLLAPSES'). Never put the ticker in the headline — spell out the token or say "the token". State the fact with a hook, in plain verbs — no sensational shouting.
 - Format numbers for reading: round percentages to 1 decimal, write money with $ and commas ($106.0M for millions), round ratios to 2 decimals — never dump raw floats like 0.6000000024000001 or 133.33333333333331%.
 - range_width_pct is (24h high - 24h low) / current price, as a percent — state that basis whenever you cite it (e.g. a $2.35 high and $1.53 low against a $2.32 price is a 35.3% range width).
 - Use only the RESEARCH PACK above. Never invent numbers, technical levels, catalysts, or market sentiment.
@@ -721,16 +725,20 @@ Rules for the JSON: "stance" MUST be exactly "{stance}". "headline" uses the hea
     return prompt
 
 
-# Field-targeted repair (Chronicles): when attempt 1 fails in
-# validate_article_json with a reason that maps cleanly to ONE JSON
-# field, the retry repairs ONLY that field instead of regenerating
-# the whole article. The literary gate runs BEFORE the banner-text
-# gate in validate_article_json, so an attempt-1 headline failure
-# PROVES its opening already passed the literary gate — throwing
-# that opening away and re-rolling it (the old full-rewrite retry)
-# is what turned headline_all_caps into mechanical_opening on the
-# PYR/VOLT round-2 tests. Everything not in this map keeps the
-# existing full-rewrite retry unchanged.
+# Multi-field repair (Chronicles, generation-repair audit §3.3):
+# attempt 1 is validated with collect_article_failures (ALL gates,
+# all failures), and the retry repairs ONLY the failed fields in
+# one call. The old single-field map's premise — "Every other field
+# already passed" — was false whenever attempt 1 carried more than
+# one failure, so the sentence is gone: the repair prompt now says
+# "The fields NOT listed below passed", which is true by
+# construction. _FIELD_REPAIR_REASONS maps exact reason strings to
+# fields; _repair_field_for_reason below extends it to the
+# parameterised reasons (weighing_language:*, section_too_short:*,
+# number_not_in_snapshot:*, ...), which carry their field in the
+# reason itself or in the article (search). stance_mismatch maps to
+# None on purpose: it is fixed deterministically in code, never by
+# an LLM call.
 _FIELD_REPAIR_REASONS = {
     "headline_all_caps": "headline",
     "headline_too_long": "headline",
@@ -745,7 +753,62 @@ _FIELD_REPAIR_REASONS = {
     "unwritten_too_short": "unwritten",
     "unwritten_has_question": "unwritten",
     "unwritten_incomplete": "unwritten",
+    # §3.3: weighing and paragraph-jobs failures live in the
+    # conflict; a missing-data failure is repaired in the hidden
+    # context.
+    "conflict_single_paragraph": "conflict",
+    "missing_data_not_named": "hidden_context",
 }
+
+
+def _repair_field_for_reason(reason, article):
+    """The field a failure reason repairs to, or None when the
+    failure is structural, unattributable, or fixed deterministically
+    (stance_mismatch). Exact map first, then the parameterised
+    reasons (§3.3): weighing_language:* -> conflict, section reasons
+    -> their key, number reasons -> the field containing the number,
+    repetition -> the later section. Mirrors the collector's
+    _field_for_reason; used when a failure arrives without a field
+    (the loop itself trusts the collector's field)."""
+    if reason in _FIELD_REPAIR_REASONS:
+        return _FIELD_REPAIR_REASONS[reason]
+    if reason == "stance_mismatch":
+        return None
+    if reason.startswith("weighing_language:"):
+        return "conflict"
+    if reason.startswith("headline_deck_number_not_in_snapshot:"):
+        number = reason.split(":", 1)[1]
+        if isinstance(article, dict):
+            for key in ("headline", "deck"):
+                value = article.get(key)
+                if isinstance(value, str) and number in value:
+                    return key
+        return None
+    if reason.startswith("number_not_in_snapshot:"):
+        number = reason.split(":", 1)[1]
+        if isinstance(article, dict):
+            for key in _ARTICLE_PART_KEYS:
+                value = article.get(key)
+                if isinstance(value, str) and number in value:
+                    return key
+        return None
+    if reason.startswith("section_repetition:"):
+        parts = reason.split(":")
+        if len(parts) >= 3 and parts[2] in ARTICLE_FIELDS:
+            return parts[2]
+        return None
+    for prefix in ("section_too_short:", "missing_section:",
+                   "article_missing_field:", "article_empty_field:",
+                   "limitation_restatement:", "section_adds_no_new_info:",
+                   "cross_section_restatement:", "paragraph_mixed_jobs:",
+                   "conclusion_in_body:",
+                   "limitation_outside_hidden_context:"):
+        if reason.startswith(prefix):
+            key = reason[len(prefix):]
+            return key if key in ARTICLE_FIELDS else None
+    if reason.startswith("hidden_context_adds_no_new_numbers"):
+        return "hidden_context"
+    return None
 
 # Per-field repair instructions for the small repair prompt.
 # {verb} is the headline verb for this move, in Title Case.
@@ -755,7 +818,8 @@ _FIELD_REPAIR_INSTRUCTIONS = {
         "word starts with a capital letter — with no all-caps word of "
         "2+ letters, at most 90 characters, and any verb in it "
         "matching the size of the move (the headline verb for this "
-        "move is \"{verb}\", in Title Case)."),
+        "move is \"{verb}\", in Title Case). Spell out the token or "
+        "say \"the token\" — never write the ticker in the headline."),
     "deck": (
         "Write a replacement deck of at most 140 characters. Name a "
         "catalyst only when the research pack names one, and then "
@@ -769,16 +833,254 @@ _FIELD_REPAIR_INSTRUCTIONS = {
     "unwritten": (
         "Write a replacement close of 50-80 words that returns to "
         "the tension the opening raised, ends with a period, and "
-        "contains no question mark. No new facts, no new numbers."),
+        "contains no question mark — never a question. No new facts, "
+        "no new numbers."),
+    # §3.3: the weighing failure lives in the conflict. The exact
+    # weighing phrase is appended by _field_block_instruction.
+    "conflict": (
+        "Rewrite the conflict in two paragraphs, positive case then "
+        "cautious case, in prose. Do not label either side as "
+        "'the X reading', do not rank them, do not close with an "
+        "'on balance' verdict."),
+    "development": (
+        "Write a replacement development of 120-180 words: verified "
+        "events in chronological order, told from the research pack's "
+        "path facts — the 24h-ago price, the session low and high "
+        "with the hours at which each occurred, and the sequence "
+        "between them. Never manufacture a timeline."),
+    "hidden_context": (
+        "Write a replacement hidden context of 100-160 words: the "
+        "numbers' home — volume vs its 7-day average, performance vs "
+        "BTC, and the position in the 24h range — and the single home "
+        "for any discrepancy or limitation. Name missing data "
+        "specifically, from the MISSING list in the research pack."),
+    "title": (
+        "Write a replacement title in Title Case, no cashtag, at most "
+        "200 characters."),
+    "invalidation": (
+        "Write the invalidation as one sentence: the single condition "
+        "that would prove the stance wrong."),
 }
 
 
-def _build_field_repair_prompt(field, article, reason, token, pack):
-    """Small repair prompt: ask for ONLY the failed field, as a
-    JSON object {"<field>": "..."}. The model gets a one-line
-    context (symbol, move, stance, catalyst) plus the rejected
-    value — never the whole article, and never the other fields
-    to rewrite."""
+# Section specs for a missing-section repair block (§3.8 step 1):
+# the model has no rejected value to react to, so the block carries
+# the spec from the article prompt plus the context it needs to
+# write consistently with the rest of the article.
+_SECTION_SPECS = {
+    "opening": (
+        "Write THE OPENING (60-100 words, one paragraph): the most "
+        "meaningful or most unusual verified event in the pack — never "
+        "a mechanical price, percentage, or volume summary. Open on "
+        "the central tension the event creates, without explaining "
+        "everything yet."),
+    "development": (
+        "Write THE DEVELOPMENT (120-180 words): verified events in "
+        "chronological order, told from the research pack's path facts "
+        "— the 24h-ago price, the session low and high with the hours "
+        "at which each occurred, and the sequence between them. "
+        "Never manufacture a timeline."),
+    "hidden_context": (
+        "Write THE HIDDEN CONTEXT (100-160 words): the numbers' home "
+        "— volume vs its 7-day average, performance vs BTC, and the "
+        "position in the 24h range — and the single home for any "
+        "discrepancy or limitation in the record. Name missing data "
+        "here, specifically, from the MISSING list in the research "
+        "pack."),
+    "conflict": (
+        "Write THE UNWRITTEN CONFLICT (120-180 words, two paragraphs): "
+        "the strongest evidence-supported positive reading AND the "
+        "strongest evidence-supported cautious reading, developed in "
+        "prose — no BULL or BEAR headings. The first paragraph makes "
+        "the positive case, the second the cautious case. Never label "
+        "either side as 'the X reading', never rank them, never close "
+        "with an 'on balance' verdict."),
+    "unwritten": (
+        "Write THE UNWRITTEN (50-80 words): return to the tension the "
+        "opening raised and close the reading — convey what the "
+        "evidence means without lecturing, and leave the reader with "
+        "one relevant thought to carry away. No new facts, no new "
+        "numbers. Must end with terminal punctuation — a period, "
+        "never a question."),
+}
+
+
+def _missing_section_block(field, article, pack):
+    """Spec + context for a missing section (§3.8 step 1). For
+    `unwritten` the block carries the opening and the conflict; for
+    `development` the pack's path facts; for `conflict` the opening
+    and hidden context the two readings argue from; for
+    `hidden_context` the pack numbers and the MISSING list. Every
+    block ends with the no-repeat constraint the differentiation
+    and repetition gates enforce."""
+    facts = pack.get("facts") or {}
+    parts = [_SECTION_SPECS[field]]
+    if field == "unwritten":
+        if isinstance(article.get("opening"), str):
+            parts.append(
+                "Opening (return to its tension): "
+                f"{article['opening']}")
+        if isinstance(article.get("conflict"), str):
+            parts.append(
+                f"Conflict (do not re-argue it): {article['conflict']}")
+    elif field == "development":
+        path = {k: facts[k] for k in sorted(facts)
+                if any(s in k for s in ("price", "low", "high", "hour",
+                                        "session", "24h", "change",
+                                        "volume", "range", "btc"))}
+        parts.append("Path facts from the research pack: "
+                     + json.dumps(path, sort_keys=True, default=str))
+    elif field == "conflict":
+        if isinstance(article.get("opening"), str):
+            parts.append(
+                "Opening (the evidence the two readings argue from): "
+                f"{article['opening']}")
+        if isinstance(article.get("hidden_context"), str):
+            parts.append(
+                "Hidden context (the numbers' home): "
+                f"{article['hidden_context']}")
+    elif field == "hidden_context":
+        parts.append("Numbers from the research pack: "
+                     + json.dumps(facts, sort_keys=True, default=str))
+        missing = pack.get("missing") or {}
+        items = (list(missing.get("fillable") or [])
+                 + list(missing.get("unavailable") or []))
+        if items:
+            parts.append("Missing data to name, specifically: "
+                         + "; ".join(items))
+    elif field == "opening":
+        parts.append(
+            f"Angle (why this is an article): {pack.get('angle')}")
+        parts.append(f"Stance: {pack.get('stance')}")
+    parts.append("Do not repeat numbers, claims, or the discrepancy "
+                 "already stated in the other sections.")
+    return "\n".join(parts)
+
+
+def _field_block_instruction(field, reasons, article, token, pack):
+    """The per-field instruction for one repair block: the base
+    instruction from _FIELD_REPAIR_INSTRUCTIONS, plus the
+    reason-specific lines §3.3 names (the exact weighing phrase, an
+    off-snapshot number, the missing-data items, restatement)."""
+    facts = pack.get("facts") or {}
+    chg = facts.get("change_24h", token.get("price_change_percent", 0))
+    verb = verb_for_change(chg).title()
+    base = _FIELD_REPAIR_INSTRUCTIONS[field].format(verb=verb)
+    extra = []
+    for reason in reasons:
+        if reason.startswith("weighing_language:"):
+            phrase = reason.split(":", 1)[1]
+            extra.append(
+                f"Remove the weighing construction '{phrase}'.")
+        elif reason.startswith(("number_not_in_snapshot:",
+                                "headline_deck_number_not_in_snapshot:")):
+            number = reason.split(":", 1)[1]
+            extra.append(
+                f"Remove or replace '{number}' — it is not in the "
+                "snapshot. Every number in this field must come from "
+                "the snapshot.")
+        elif reason == "missing_data_not_named":
+            missing = pack.get("missing") or {}
+            items = list(missing.get("fillable") or [])
+            named = ("; ".join(items) if items else "the MISSING list")
+            extra.append(
+                "Name the missing data specifically, from the MISSING "
+                f"list in the research pack: {named}.")
+        elif reason.startswith(("section_repetition:",
+                                "section_adds_no_new_info:")):
+            extra.append(
+                "Rewrite this section so it adds new information vs "
+                "the earlier sections; do not restate numbers or "
+                "claims already made.")
+        elif reason.startswith(("limitation_restatement:",
+                                "cross_section_restatement:",
+                                "limitation_outside_hidden_context:")):
+            extra.append(
+                "Remove the restated limitation/discrepancy from this "
+                "section — it belongs in the hidden context only.")
+        elif reason == "hidden_context_adds_no_new_numbers":
+            extra.append(
+                "Introduce at least two numbers the opening and "
+                "development did not already cite.")
+        elif reason == "conclusion_in_body":
+            extra.append(
+                "Do not close with a verdict in this section — the "
+                "conclusion lives only in THE UNWRITTEN.")
+        elif reason.startswith("paragraph_mixed_jobs:"):
+            extra.append(
+                "Give each paragraph one job only — do not mix a "
+                "limitation with a verdict in the same paragraph.")
+    if extra:
+        base += " " + " ".join(extra)
+    return base
+
+
+def _build_multi_field_repair_prompt(failures, article, token, pack,
+                                     previously_rejected=None):
+    """Multi-field repair prompt (§3.3): one call addressing ALL
+    known failures. Field blocks are grouped by field, ordered by
+    gate order (the order `failures` arrives in); each block names
+    all its reasons and carries its per-field instruction plus the
+    rejected value — or, for a missing section, the section spec +
+    context (§3.8 step 1). `previously_rejected` maps field -> the
+    exact text the model already returned for it, quoted back when
+    a round repeats the same failure list, so the prompt is strictly
+    more specific than the previous round's (§3.5 rule 4)."""
+    fields = []
+    by_field = {}
+    for reason, _gate, field in failures:
+        if field is None:
+            # Text-gate failures carry field None; the section is in
+            # the reason itself ("Missing section: THE UNWRITTEN").
+            field = (_text_failure_section_key(reason)
+                     or _repair_field_for_reason(reason, article))
+        if field is None:
+            # Unattributable — no field repair can address it.
+            continue
+        if field not in by_field:
+            by_field[field] = []
+            fields.append(field)
+        by_field[field].append(reason)
+    n = len(fields)
+    noun = "field" if n == 1 else "fields"
+    lines = [
+        f"{n} {noun} of a long-form article failed validation. The "
+        "fields NOT listed below passed — do not change them, do not "
+        "rewrite the article.",
+    ]
+    if n == 1:
+        lines.append(
+            "Reply with a JSON object containing ONLY that field, and "
+            "nothing else:")
+    else:
+        lines.append(
+            "Reply with a JSON object containing ONLY the fields listed "
+            "below, and nothing else:")
+    lines.append("{" + ", ".join(f'"{f}": "..."' for f in fields) + "}")
+    lines.append("")
+    for i, field in enumerate(fields, 1):
+        reasons = by_field[field]
+        lines.append(
+            f"FIELD {i} — {field} (failed: {'; '.join(reasons)}):")
+        lines.append(
+            _field_block_instruction(field, reasons, article, token,
+                                     pack))
+        if previously_rejected and field in previously_rejected:
+            lines.append(
+                "Previously rejected — do not repeat this wording: "
+                f"{previously_rejected[field]!r}")
+        if (field in _SECTION_SPECS
+                and any(r in (f"article_missing_field:{field}",
+                              f"missing_section:{field}")
+                        or _text_failure_section_key(r) == field
+                        for r in reasons)):
+            lines.append(_missing_section_block(field, article, pack))
+        elif isinstance(article.get(field), str):
+            lines.append(f"Rejected value: {article.get(field)!r}")
+        else:
+            lines.append("This field is missing from the article — "
+                         "write it fresh.")
+        lines.append("")
     facts = pack.get("facts") or {}
     symbol = token.get("symbol", "")
     chg = facts.get("change_24h", token.get("price_change_percent", 0))
@@ -787,25 +1089,255 @@ def _build_field_repair_prompt(field, article, reason, token, pack):
     except (TypeError, ValueError):
         chg_text = str(chg)
     stance = pack.get("stance", "")
-    verb = verb_for_change(chg).title()
-    catalyst = (pack.get("catalyst") or {}).get("text")
     context = (f"Context: ${symbol}, 24h change {chg_text}, "
                f"stance {stance}.")
+    catalyst = (pack.get("catalyst") or {}).get("text")
     if catalyst:
         context += f" Catalyst: {catalyst}."
-    return "\n".join([
-        "One field of a long-form article failed validation "
-        f"({reason}). Every other field already passed — do not "
-        "change them, do not rewrite the article.",
-        "Reply with a JSON object containing ONLY that field, and "
-        "nothing else:",
-        f'{{"{field}": "..."}}',
-        "",
-        _FIELD_REPAIR_INSTRUCTIONS[field].format(verb=verb),
-        "",
-        context,
-        f"Rejected value: {article.get(field)!r}",
-    ])
+    lines.append(context)
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------------------
+# Generation-repair loop (audit §3): validate ALL failures, repair
+# all failed fields in one call per round, 1 full + up to 2 repair
+# rounds (3 LLM calls max), structural harvest -> targeted splice
+# -> fail fast (§3.8).
+# ------------------------------------------------------------------
+
+_TITLE_FAILURES = ("Missing title", "Title too long", "Cashtag in title")
+
+# §3.8 step 0: the word-count range a harvested garbage-key value
+# must fall in. Unwritten has a prompt band (50–80); the other
+# sections use their §6 gate minimum (30 words) as the floor — the
+# audit's "per §6 minima".
+_HARVEST_WORD_FLOOR = 30
+_HARVEST_WORD_RANGE = {
+    "unwritten": (50, 80),
+}
+
+
+def _format_failure_list(failures):
+    """The audit-log form of a failure list (§3.6):
+    'r1@g1:f1;r2@g2:f2' in gate order; a missing field renders as
+    'none'."""
+    return ";".join(
+        f"{reason}@{gate}:{field if field is not None else 'none'}"
+        for reason, gate, field in failures)
+
+
+def _log_rejected_longform(symbol, category, failures, last_reason,
+                           last_gate):
+    """REJECTED_LONGFORM with the full remaining failure list (§3.6);
+    `reason=` keeps the first failure for backward compat."""
+    if failures:
+        first_reason, first_gate, _field = failures[0]
+        audit_logger.info(
+            f"REJECTED_LONGFORM|{symbol}|{category}|reason={first_reason}"
+            f"|gate={first_gate}|failures={len(failures)}"
+            f"|failure_list={_format_failure_list(failures)}")
+    elif last_reason is not None:
+        audit_logger.info(
+            f"REJECTED_LONGFORM|{symbol}|{category}|reason={last_reason}"
+            f"|gate={last_gate}")
+    else:
+        audit_logger.info(
+            f"REJECTED_LONGFORM|{symbol}|{category}|reason=unknown")
+
+
+def _text_failure_section_key(result):
+    """The section key a validate_longform reason names, or None."""
+    for label, key in _ARTICLE_PART_LABELS:
+        if result == f"Missing section: {label}":
+            return key
+        if result == f"{label} too short":
+            return key
+    if result in ("THE UNWRITTEN has question",
+                  "THE UNWRITTEN incomplete"):
+        return "unwritten"
+    return None
+
+
+def _section_family_reasons(key):
+    """The JSON-gate reasons naming the same section defect as a
+    text-gate failure for `key` (length / missing / close)."""
+    out = {f"section_too_short:{key}", f"missing_section:{key}",
+           f"article_missing_field:{key}", f"article_empty_field:{key}"}
+    if key == "unwritten":
+        out |= {"unwritten_too_short", "unwritten_has_question",
+                "unwritten_incomplete"}
+    return out
+
+
+def _validate_candidate(parsed, pack, symbol, category,
+                        require_question):
+    """Full validation of one parsed article: the text gate (§2.2
+    intercept included) + collect_article_failures, then the
+    impression check and the lead gate when everything else passed.
+
+    Returns (article_or_None, failures, lead_avoid). `failures` is
+    the full list in gate order; [] with a non-None article means
+    publish. A text-gate failure is filed under gate "6b" with field
+    "title" for title failures, the missing key for the §2.2
+    intercept, else None. When the text gate and a JSON gate name
+    the same section defect (e.g. "THE DEVELOPMENT too short" vs
+    "section_too_short:development"), only the text-gate label is
+    kept, so a merely-short section retries as a length-preserving
+    full rewrite instead of a single-field splice."""
+    import re as _re
+
+    title_candidate = _re.sub(r"\$([A-Z]+)", r"\1",
+                              str(parsed.get("title") or "")).strip()
+    body_candidate = ""
+    if all(k in parsed and isinstance(parsed[k], str)
+           for k in _ARTICLE_PART_KEYS):
+        # The text gate validates the LABELLED form; the published
+        # body (assembled on success) has no labels.
+        body_candidate = _assemble_labelled_body(parsed)
+    valid, result = validate_longform(
+        title_candidate, body_candidate, symbol=symbol)
+    if not valid and result == "Empty content" and not body_candidate:
+        # §2.2: body_candidate is "" only when the section-key guard
+        # above failed — the reply was not empty, a section key is
+        # missing or not a string. Name the key, as
+        # _gate_completeness does, instead of "Empty content".
+        missing_key = next(
+            k for k in _ARTICLE_PART_KEYS
+            if k not in parsed or not isinstance(parsed[k], str))
+        result = f"article_missing_field:{missing_key}"
+    failures = list(collect_article_failures(parsed, pack["facts"], pack))
+    if not valid:
+        if result in _TITLE_FAILURES:
+            text_failure = (result, "6b", "title")
+        elif result.startswith("article_missing_field:"):
+            text_failure = (result, "6b", result.split(":", 1)[1])
+        else:
+            text_failure = (result, "6b", None)
+        section_key = _text_failure_section_key(result)
+        if section_key is not None:
+            drop = _section_family_reasons(section_key)
+            failures = [f for f in failures if f[0] not in drop]
+        if all(f[0] != text_failure[0] for f in failures):
+            # Gate order: the text gate files under "6b", first.
+            failures.insert(0, text_failure)
+    if failures:
+        return None, failures, None
+    # Impression check (require_question experiment): THE UNWRITTEN
+    # must close on a restrained impression ending with a period.
+    # Defense in depth: _gate_completeness enforces the same close
+    # unconditionally, so this fires only when that gate is bypassed.
+    if require_question:
+        unwritten = str(parsed.get("unwritten") or "")
+        if "?" in unwritten or not unwritten.strip().endswith("."):
+            reason = ("unwritten_has_question" if "?" in unwritten
+                      else "unwritten_incomplete")
+            return None, [(reason, "question", None)], None
+    # Lead gate (Chronicles): the opening's first sentence must not
+    # repeat a recent article lead. lead_is_unique is None while
+    # Worker A's module has not landed — then the whole-article
+    # similarity check below is the only dedup, and the skip is
+    # audit-logged.
+    lead_ok = True
+    lead_stored = None
+    if lead_is_unique is not None:
+        lead_ok, lead_stored = lead_is_unique(
+            title_candidate,
+            _first_sentence(str(parsed.get("opening") or "")))
+    else:
+        audit_logger.warning(
+            f"LEAD_GATE_UNAVAILABLE|{symbol}|{category}")
+    if not lead_ok:
+        # Avoid-list for the retry: the stored leads' first sentences
+        # when the store is readable; otherwise the reason code the
+        # gate returned (a stubbed gate may return the leads text
+        # directly — then it is used verbatim).
+        openers = _stored_lead_openers()
+        lead_avoid = ("\n".join(openers) if openers
+                      else lead_stored)
+        return None, [("lead_not_unique", "1", None)], lead_avoid
+    return parsed, [], None
+
+
+def _apply_deterministic_fixes(parsed, failures, pack):
+    """Fix stance failures in code (§3.3): overwrite
+    article["stance"] with the pack stance and drop those failures
+    from the list. Never spends an LLM call. Also covers a missing
+    stance — the same one-word enum, set the same way. Returns
+    (article, failures)."""
+    if not isinstance(parsed, dict):
+        return parsed, failures
+    fixable = [f for f in failures
+               if f[0] == "stance_mismatch"
+               or f[0] == "article_missing_field:stance"]
+    if not fixable:
+        return parsed, failures
+    parsed = dict(parsed)
+    parsed["stance"] = pack.get("stance", parsed.get("stance"))
+    return parsed, [f for f in failures if f not in fixable]
+
+
+def _try_harvest(article):
+    """Deterministic structural recovery (§3.8 step 0): the parsed
+    dict is missing exactly one section key and carries exactly one
+    unexpected key whose string value fits that section's word range
+    — splice the value under the missing key, delete the garbage
+    key. Returns the harvested dict, or None. Zero LLM cost; it
+    restores structure only, never asserts validity (the caller
+    re-validates the harvested article in full)."""
+    if not isinstance(article, dict):
+        return None
+    missing = [k for k in _ARTICLE_PART_KEYS
+               if k not in article or not isinstance(article[k], str)]
+    if len(missing) != 1:
+        return None
+    unexpected = [k for k in article if k not in ARTICLE_FIELDS]
+    if len(unexpected) != 1:
+        return None
+    value = article[unexpected[0]]
+    if not isinstance(value, str):
+        return None
+    words = len(value.split())
+    key = missing[0]
+    lo, hi = _HARVEST_WORD_RANGE.get(key, (_HARVEST_WORD_FLOOR, None))
+    if words < lo or (hi is not None and words > hi):
+        return None
+    harvested = {k: v for k, v in article.items() if k != unexpected[0]}
+    harvested[key] = value
+    return harvested
+
+
+def _missing_section_keys(failures):
+    """The distinct section keys a failure list reports missing."""
+    return {reason.split(":", 1)[1]
+            for reason, _gate, _field in failures
+            if reason.startswith(("article_missing_field:",
+                                  "missing_section:"))
+            and reason.split(":", 1)[1] in _ARTICLE_PART_KEYS}
+
+
+def _article_missing_section_keys(article):
+    """Section keys absent, non-string, or blank in a parsed article.
+
+    The collector reports only the first missing key, so the failure
+    list cannot tell one missing section from two — the article
+    itself is the ground truth for the §3.8 step 1/2 decision."""
+    if not isinstance(article, dict):
+        return set()
+    return {key for key in _ARTICLE_PART_KEYS
+            if not isinstance(article.get(key), str)
+            or not article[key].strip()}
+
+
+def _is_structural_failfast(failures, article=None):
+    """§3.8 step 2: unparseable replies and 2+ missing sections fail
+    fast to the short-form fallback — no splice, no full rewrite on
+    a heavily broken article."""
+    if any(reason in ("json_invalid", "article_not_a_dict")
+           for reason, _gate, _field in failures):
+        return True
+    if article is not None:
+        return len(_article_missing_section_keys(article)) >= 2
+    return len(_missing_section_keys(failures)) >= 2
 
 
 def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, float],
@@ -816,12 +1348,21 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
     or None.
 
     One LLM call via output_format="json" (the step-1 bypass), parsed
-    with parse_json_reply, then the §6 gates: validate_longform first,
-    then validate_article_json. Max 1 retry carrying the failure
-    reason (a finish_reason=length reply retries with a shorter
-    "500 words max" target); after the retry fails the article is
-    skipped and prepare_draft falls back to a short post
-    (LONGFORM_FALLBACK). System prompt is REBATE_SYSTEM_CORE.
+    with parse_json_reply, then the §6 gates: validate_longform first
+    (with the §2.2 Empty-content intercept naming the missing section
+    key), then collect_article_failures — ALL gates, ALL failures.
+    Retry budget is 1 full attempt + up to 2 multi-field repair
+    rounds (3 LLM calls max): each repair round asks for ONLY the
+    failed fields in one call and splices them into the article,
+    which is then fully re-validated. A finish_reason=length reply
+    retries once with a shorter "500 words max" target (a cut repair
+    reply is REPAIR_FAILED, no extra attempt); after the budget is
+    spent the article is skipped and prepare_draft falls back to a
+    short post (LONGFORM_FALLBACK). A structurally broken reply is
+    recovered deterministically first (harvest, §3.8 step 0), then by
+    a targeted splice for one missing section; 2+ missing sections
+    or an unparseable reply fails fast. System prompt is
+    REBATE_SYSTEM_CORE.
     After the gates pass, the lead gate checks the opening's first
     sentence against recent article leads (generators.article_leads);
     a collision is a validation failure (reason "lead_not_unique",
@@ -836,10 +1377,10 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
     question meaning is RETIRED for long-form (Chronicles round 2,
     point 3 — zyel's latest instruction overrides the experiment's
     question rule). The prompt reinforces the impression close, and
-    after validate_article_json passes, a THE UNWRITTEN carrying any "?"
+    after the gates pass, a THE UNWRITTEN carrying any "?"
     (or not ending with ".") is rejected with 1 retry carrying the
     failure reason, then None. That check is defense in depth: the
-    _gate_completeness rule in validate_article_json enforces the
+    _gate_completeness rule enforces the
     same close unconditionally, so this branch fires only when that
     gate is bypassed. Short-form's question gate is separate
     (validate_mode_post) and unchanged.
@@ -874,18 +1415,28 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
     last_gate = None
     lead_avoid = None
     current_prompt = prompt
-    # Field-targeted repair state: set at the end of attempt 1 when
-    # its failure maps to one JSON field; the retry then asks for
-    # ONLY that field (small max_tokens) and splices it into the
-    # attempt-1 article instead of regenerating everything.
-    repair_field = None
+    # Multi-field repair state (§3.7): round 0 is the full attempt;
+    # rounds 1-2 are repair rounds (3 LLM calls max). `repair_fields`
+    # is the set of fields the current repair round asked for (None
+    # on full attempts and full rewrites); `repair_article` is the
+    # article the repair splices into. `prev_failures` is the failure
+    # list the previous round was built from, for the §3.5 stall
+    # rule; `stall_used` records the one strictly-more-specific
+    # re-try a stuck field gets.
+    MAX_REPAIR_ROUNDS = 2
+    failures = []
+    prev_failures = None
+    stall_used = False
+    truncation_retried = False
+    repair_fields = None
     repair_article = None
-    repair_mode = False
-    for attempt in (1, 2):
+    round_no = 0
+    while round_no <= MAX_REPAIR_ROUNDS:
+        is_repair = repair_fields is not None
         content = generate(current_prompt, system_prompt=REBATE_SYSTEM_CORE,
                            category=category, output_format="json",
                            max_tokens=(LONGFORM_REPAIR_MAX_TOKENS
-                                       if repair_mode
+                                       if is_repair
                                        else LONGFORM_MAX_TOKENS))
         if not content or not isinstance(content, str):
             audit_logger.warning(f"GENERATE_LONGFORM_FAILED|{symbol}|{category}|no_content")
@@ -895,192 +1446,261 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
         # truncation, not a success — reject and retry shorter.
         finish = (llm.last_call_meta or {}).get("finish_reason")
         if finish == "length":
-            if repair_mode:
-                # A cut repair reply is unusable — reject, no extra
-                # attempt (the production rule is 1 call + 1 retry).
+            if is_repair:
+                # A cut repair reply is unusable — REPAIR_FAILED,
+                # reject immediately, no extra attempt.
                 audit_logger.info(
-                    f"REPAIR_FAILED|{symbol}|{category}|reason=truncated_length|field={repair_field}")
+                    f"REPAIR_FAILED|{symbol}|{category}|reason=truncated_length"
+                    f"|fields={','.join(sorted(repair_fields))}"
+                    f"|round={round_no}")
+                _log_rejected_longform(symbol, category, failures,
+                                       last_reason, last_gate)
                 return None
             last_reason = "truncated_length"
             last_gate = "6a"
             audit_logger.info(
-                f"VALIDATION_FAILED_LONGFORM|{symbol}|{category}|reason={last_reason}|attempt={attempt}")
-            if attempt == 1:
+                f"VALIDATION_FAILED_LONGFORM|{symbol}|{category}|reason={last_reason}|attempt={round_no + 1}")
+            if not truncation_retried and round_no < MAX_REPAIR_ROUNDS:
                 current_prompt = (
                     prompt + "\n\nYour previous reply was cut off before "
                     "finishing (finish_reason=length). Rewrite the article "
                     "at 500 words max, keeping all 10 JSON keys.")
+                truncation_retried = True
+                repair_fields = None
+                repair_article = None
+                round_no += 1
                 continue
             break
 
         parsed = parse_json_reply(content)
-        if repair_mode:
-            # The repair reply must be {"<field>": "..."} only. An
-            # unusable reply is a reject (return None) — no crash,
-            # no extra attempt.
+        if is_repair:
+            # The repair reply must be a JSON object carrying every
+            # requested field as a non-empty string. An unusable reply
+            # is a reject (REPAIR_FAILED) — no partial splice, no
+            # extra attempt.
             if parsed is None:
                 cause = "repair_reply_invalid_json"
-            elif not isinstance(parsed, dict) or repair_field not in parsed:
-                cause = "repair_reply_missing_field"
-            elif (not isinstance(parsed[repair_field], str)
-                    or not parsed[repair_field].strip()):
-                cause = "repair_reply_bad_value"
             else:
                 cause = None
+                for field in repair_fields:
+                    if field not in parsed:
+                        cause = "repair_reply_missing_field"
+                        break
+                    value = parsed[field]
+                    if not isinstance(value, str) or not value.strip():
+                        cause = "repair_reply_bad_value"
+                        break
             if cause:
                 audit_logger.info(
-                    f"REPAIR_FAILED|{symbol}|{category}|reason={cause}|field={repair_field}")
+                    f"REPAIR_FAILED|{symbol}|{category}|reason={cause}"
+                    f"|fields={','.join(sorted(repair_fields))}"
+                    f"|round={round_no}")
+                _log_rejected_longform(symbol, category, failures,
+                                       last_reason, last_gate)
                 return None
-            # Splice the repaired field into a copy of the attempt-1
-            # article; the existing validation flow below (gates,
-            # impression check, lead gate) runs on it unchanged.
-            repaired = parsed[repair_field].strip()
-            parsed = dict(repair_article)
-            parsed[repair_field] = repaired
+            # Splice every repaired field into a copy of the article
+            # the repair was built from; the full validation flow
+            # below runs on the spliced article unchanged.
+            spliced = dict(repair_article)
+            for field in repair_fields:
+                spliced[field] = parsed[field].strip()
+            parsed = spliced
         if parsed is None:
-            last_reason = "json_invalid"
-            last_gate = "6b"
-            detail = "json_invalid"
+            failures = [("json_invalid", "6b", None)]
+            ok_article = None
+            lead_avoid = None
         else:
-            title_candidate = re.sub(r"\$([A-Z]+)", r"\1",
-                                     str(parsed.get("title") or "")).strip()
-            body_candidate = ""
-            if isinstance(parsed, dict) and all(
-                    k in parsed and isinstance(parsed[k], str)
-                    for k in ("opening", "development", "hidden_context",
-                              "conflict", "unwritten")):
-                # The text gate validates the LABELLED form; the
-                # published body (assembled below, on success) has
-                # no labels.
-                body_candidate = _assemble_labelled_body(parsed)
-            valid, result = validate_longform(
-                title_candidate, body_candidate, symbol=symbol)
-            if not valid:
-                last_reason = result
-                last_gate = "6b"
-                detail = result
+            ok_article, failures, lead_avoid = _validate_candidate(
+                parsed, pack, symbol, category, require_question)
+        if ok_article is not None:
+            article = ok_article
+            title = re.sub(r"\$([A-Z]+)", r"\1",
+                           str(article.get("title") or "")).strip()
+            # Published body: the 5 parts with paragraph breaks only
+            # — the labels stay in the gate form above, never in what
+            # the reader sees. Same possessive cleanup
+            # validate_longform applies to its (labelled) return.
+            body = re.sub(r'\$([A-Z]+)[\'"]?s\b', r'$\1',
+                          _assemble_article_body(article))
+            body = body.strip()
+            if is_repair:
+                audit_logger.info(
+                    f"REPAIR_ROUND|{symbol}|{category}|round={round_no}"
+                    f"|result=pass|fields={','.join(sorted(repair_fields))}"
+                    "|new_failures=|remaining=")
+            break
+        # Validation failed: record the full failure list (§3.6).
+        last_reason = failures[0][0] if failures else last_reason
+        last_gate = failures[0][1] if failures else last_gate
+        audit_logger.info(
+            f"VALIDATION_FAILED_LONGFORM|{symbol}|{category}|reason={last_reason}|attempt={round_no + 1}"
+            f"|failures={len(failures)}|failure_list={_format_failure_list(failures)}")
+        if is_repair:
+            new_failures = [f for f in failures
+                            if prev_failures is None
+                            or f not in prev_failures]
+            audit_logger.info(
+                f"REPAIR_ROUND|{symbol}|{category}|round={round_no}"
+                f"|result=fail|fields={','.join(sorted(repair_fields))}"
+                f"|new_failures={_format_failure_list(new_failures)}"
+                f"|remaining={_format_failure_list(failures)}")
+        if round_no == MAX_REPAIR_ROUNDS:
+            break
+        # --- No-LLM recovery before planning the next round. ---
+        # §3.8 step 0 — deterministic harvest (zero LLM cost): a
+        # structurally broken reply whose one missing section sits
+        # under a wrong key is repaired in code, then re-validated
+        # in full before any repair round is spent on it.
+        if isinstance(parsed, dict):
+            harvested = _try_harvest(parsed)
+            if harvested is not None:
+                missing_key = next(
+                    k for k in _ARTICLE_PART_KEYS if k not in parsed)
+                garbage_key = next(
+                    k for k in parsed if k not in ARTICLE_FIELDS)
+                audit_logger.info(
+                    f"HARVESTED|{symbol}|{category}|missing={missing_key}"
+                    f"|from_key={garbage_key[:60]}")
+                parsed = harvested
+                ok_article, failures, lead_avoid = _validate_candidate(
+                    parsed, pack, symbol, category, require_question)
+                if ok_article is not None:
+                    article = ok_article
+                    title = re.sub(r"\$([A-Z]+)", r"\1",
+                                   str(article.get("title") or "")).strip()
+                    body = re.sub(r'\$([A-Z]+)[\'"]?s\b', r'$\1',
+                                  _assemble_article_body(article))
+                    body = body.strip()
+                    break
+                last_reason = failures[0][0] if failures else last_reason
+                last_gate = failures[0][1] if failures else last_gate
+                audit_logger.info(
+                    f"VALIDATION_FAILED_LONGFORM|{symbol}|{category}|reason={last_reason}|attempt={round_no + 1}"
+                    f"|failures={len(failures)}|failure_list={_format_failure_list(failures)}")
+        # Deterministic fixes first (stance_mismatch: overwrite in
+        # code, never an LLM call) — removed from the failure list
+        # before any repair prompt is built.
+        if isinstance(parsed, dict):
+            parsed, failures = _apply_deterministic_fixes(
+                parsed, failures, pack)
+            if not failures:
+                ok_article, failures, lead_avoid = _validate_candidate(
+                    parsed, pack, symbol, category, require_question)
+                if ok_article is not None:
+                    article = ok_article
+                    title = re.sub(r"\$([A-Z]+)", r"\1",
+                                   str(article.get("title") or "")).strip()
+                    body = re.sub(r'\$([A-Z]+)[\'"]?s\b', r'$\1',
+                                  _assemble_article_body(article))
+                    body = body.strip()
+                    break
+                last_reason = failures[0][0] if failures else last_reason
+                last_gate = failures[0][1] if failures else last_gate
+                audit_logger.info(
+                    f"VALIDATION_FAILED_LONGFORM|{symbol}|{category}|reason={last_reason}|attempt={round_no + 1}"
+                    f"|failures={len(failures)}|failure_list={_format_failure_list(failures)}")
+        # §3.5 rule 4 — same-failure stall: this round's list is
+        # identical to the previous round's. A repair round gets one
+        # more try only with a strictly more specific prompt (the
+        # exact rejected wording quoted back); a full rewrite that
+        # changed nothing gets none — re-rolling the whole article
+        # is the lottery the redesign removes. Either way the loop
+        # still ends at the round cap.
+        more_specific = False
+        previously_rejected = None
+        if prev_failures is not None and failures == prev_failures:
+            if is_repair and not stall_used:
+                stall_used = True
+                more_specific = True
+                previously_rejected = {
+                    field: parsed[field]
+                    for field in repair_fields
+                    if isinstance(parsed, dict)
+                    and isinstance(parsed.get(field), str)}
             else:
-                ok, reason, gate = validate_article_json(
-                    parsed, pack["facts"], pack)
-                if not ok:
-                    last_reason = reason
-                    last_gate = gate
-                    detail = f"gate {gate}: {reason}"
-                    # Field-targeted repair: a reason that maps to
-                    # ONE field (and a parsed dict with the required
-                    # keys — completeness already passed before this
-                    # gate, so the rest of the article is intact)
-                    # retries by repairing only that field.
-                    if (attempt == 1
-                            and reason in _FIELD_REPAIR_REASONS
-                            and isinstance(parsed, dict)
-                            and all(k in parsed
-                                    and isinstance(parsed[k], str)
-                                    for k in ARTICLE_FIELDS)):
-                        repair_field = _FIELD_REPAIR_REASONS[reason]
-                        repair_article = parsed
-                elif (require_question
-                        and ("?" in str(parsed.get("unwritten") or "")
-                             or not str(parsed.get("unwritten") or "")
-                             .strip().endswith("."))):
-                    # Impression gate (experiment, round 2 point 3):
-                    # THE UNWRITTEN must close on a restrained
-                    # impression ending with a period — never a
-                    # question. Same 1-retry mechanism as every
-                    # other failure. The _gate_completeness rule in
-                    # validate_article_json enforces the same close
-                    # unconditionally, so this branch is defense in
-                    # depth for the experiment path.
-                    _lw = str(parsed.get("unwritten") or "")
-                    last_reason = ("unwritten_has_question"
-                                   if "?" in _lw
-                                   else "unwritten_incomplete")
-                    last_gate = "question"
-                    detail = ("THE UNWRITTEN must close on a restrained "
-                              "impression ending with a period, never a "
-                              "question")
-                else:
-                    # Lead gate (Chronicles): the opening's first
-                    # sentence must not repeat a recent article lead.
-                    # A collision is a validation failure (gate "1")
-                    # with 1 retry carrying the stored leads as an
-                    # avoid-list; lead_is_unique is None while
-                    # Worker A's module has not landed — then the
-                    # whole-article similarity check below is the
-                    # only dedup, and the skip is audit-logged.
-                    lead_ok = True
-                    lead_stored = None
-                    if lead_is_unique is not None:
-                        lead_ok, lead_stored = lead_is_unique(
-                            title_candidate,
-                            _first_sentence(
-                                str(parsed.get("opening") or "")))
-                    else:
-                        audit_logger.warning(
-                            f"LEAD_GATE_UNAVAILABLE|{symbol}|{category}")
-                    if not lead_ok:
-                        last_reason = "lead_not_unique"
-                        last_gate = "1"
-                        detail = "lead_not_unique"
-                        # Avoid-list for the retry: the stored leads'
-                        # first sentences when the store is readable;
-                        # otherwise the reason code the gate returned
-                        # (a stubbed gate may return the leads text
-                        # directly — then it is used verbatim).
-                        openers = _stored_lead_openers()
-                        lead_avoid = ("\n".join(openers) if openers
-                                      else lead_stored)
-                    else:
-                        article = parsed
-                        title = title_candidate
-                        # Published body: the 5 parts with paragraph
-                        # breaks only — the labels stay in the gate
-                        # form above, never in what the reader sees.
-                        # Same possessive cleanup validate_longform
-                        # applies to its (labelled) return.
-                        body = re.sub(r'\$([A-Z]+)[\'"]?s\b', r'$\1',
-                                      _assemble_article_body(parsed))
-                        body = body.strip()
-                        body = _append_article_footer(
-                            body, token, pack["facts"])
-                        break
-        audit_logger.info(
-            f"VALIDATION_FAILED_LONGFORM|{symbol}|{category}|reason={last_reason}|attempt={attempt}")
-        if attempt == 1:
-            if repair_field is not None:
-                # Field-targeted repair: ask for ONLY the failed
-                # field; the rest of the attempt-1 article (including
-                # its already-passing opening) is kept verbatim.
-                current_prompt = _build_field_repair_prompt(
-                    repair_field, repair_article, last_reason,
-                    token, pack)
-                repair_mode = True
-                continue
-            # Length-preserving retry (VPS 28-29 Nov: "Fix ONLY that"
-            # shrank the whole article — THESIS 44->25, 45->26,
-            # 45->25 words on LAYER/DODO/TFUEL attempt 2, failing the
-            # 30-word minimum attempt 1 had passed). Name the floor
-            # explicitly: attempt-1 BULL CASEs ran 22-29 words
-            # against a 30-word minimum the prompt never stated.
-            lo, hi = LONGFORM_TARGET_WORDS
-            retry_prompt = (
-                prompt + "\n\nYour previous reply failed validation: "
-                f"{detail}. Rewrite the FULL article at the SAME "
-                f"length — {lo}-{hi} words total, every part at "
-                "least 30 words (THE UNWRITTEN at least 25) — fixing "
-                "ONLY the named problem. Reply with the JSON object "
-                "again.")
-            if lead_avoid:
-                # Lead collision: the stored leads ride along as an
-                # avoid-list so the retry opens differently.
-                retry_prompt += (
-                    "\n\nDo not open like these recent article leads "
-                    "— write a different opening first sentence:\n"
-                    f"{lead_avoid}")
-            current_prompt = retry_prompt
+                break
+        # §3.8 step 2 — fail fast on a heavily broken article: no
+        # splice, no full rewrite, short-form fallback.
+        if _is_structural_failfast(failures, parsed):
+            break
+        # §3.8 step 1 — exactly one section key missing (after the
+        # harvest): a targeted splice for ONLY that section, with
+        # the spec + context block. Other failures wait for round 2.
+        missing_keys = _article_missing_section_keys(parsed)
+        if len(missing_keys) == 1:
+            key = next(iter(missing_keys))
+            round_failures = [f for f in failures
+                              if f[0] in (f"article_missing_field:{key}",
+                                          f"missing_section:{key}")
+                              or _text_failure_section_key(f[0]) == key]
+            current_prompt = _build_multi_field_repair_prompt(
+                round_failures, parsed, token, pack)
+            repair_fields = {key}
+            repair_article = parsed
+            audit_logger.info(
+                f"REPAIR_REQUESTED|{symbol}|{category}|round={round_no + 1}"
+                f"|fields={key}"
+                f"|reasons={';'.join(r for r, _g, _f in round_failures)}")
+            prev_failures = failures
+            round_no += 1
+            continue
+        # Every remaining failure maps to a field with a repair
+        # instruction: one multi-field repair call for all of them.
+        if (failures
+                and all(field is not None
+                        and field in _FIELD_REPAIR_INSTRUCTIONS
+                        for _r, _g, field in failures)):
+            fields = []
+            for _r, _g, field in failures:
+                if field not in fields:
+                    fields.append(field)
+            current_prompt = _build_multi_field_repair_prompt(
+                failures, parsed, token, pack,
+                previously_rejected=previously_rejected
+                if more_specific else None)
+            repair_fields = set(fields)
+            repair_article = parsed
+            audit_logger.info(
+                f"REPAIR_REQUESTED|{symbol}|{category}|round={round_no + 1}"
+                f"|fields={','.join(fields)}"
+                f"|reasons={';'.join(r for r, _g, _f in failures)}")
+            prev_failures = failures
+            round_no += 1
+            continue
+        # Otherwise the article is parseable but carries a failure no
+        # field maps to (a text-gate failure, a lead collision, or an
+        # unattributable reason): a full rewrite carrying the FULL
+        # failure list, if a round remains — the only "full rewrite
+        # if safe" case. Length-preserving retry (VPS 28-29 Nov:
+        # "Fix ONLY that" shrank the whole article — THESIS 44->25,
+        # 45->26, 45->25 words on LAYER/DODO/TFUEL attempt 2, failing
+        # the 30-word minimum attempt 1 had passed). Name the floor
+        # explicitly: attempt-1 BULL CASEs ran 22-29 words against a
+        # 30-word minimum the prompt never stated.
+        lo, hi = LONGFORM_TARGET_WORDS
+        detail = "; ".join(reason for reason, _g, _f in failures)
+        retry_prompt = (
+            prompt + "\n\nYour previous reply failed validation: "
+            f"{detail}. Rewrite the FULL article at the SAME "
+            f"length — {lo}-{hi} words total, every part at "
+            "least 30 words (THE UNWRITTEN at least 25) — fixing "
+            "ONLY the named problem. Reply with the JSON object "
+            "again.")
+        if lead_avoid:
+            # Lead collision: the stored leads ride along as an
+            # avoid-list so the retry opens differently.
+            retry_prompt += (
+                "\n\nDo not open like these recent article leads "
+                "— write a different opening first sentence:\n"
+                f"{lead_avoid}")
+        current_prompt = retry_prompt
+        repair_fields = None
+        repair_article = None
+        prev_failures = failures
+        round_no += 1
     if article is None or body is None:
-        audit_logger.info(
-            f"REJECTED_LONGFORM|{symbol}|{category}|{last_reason}|gate={last_gate}")
+        _log_rejected_longform(symbol, category, failures,
+                               last_reason, last_gate)
         return None
 
     # Exactly-1 cashtag: the model may cite $SYMBOL in several

@@ -269,15 +269,14 @@ def _pyr_longform_setup(monkeypatch, replies):
     monkeypatch.setattr(pg, "generate", fake_generate)
     monkeypatch.setattr(pg, "is_similar_to_recent", lambda c: False)
     monkeypatch.setattr(pg, "add_to_recent", lambda c: None)
-    # Gates are still the 7-part versions in this checkout (Worker A
-    # re-keys them); stub them so these tests exercise
-    # generate_longform's question gate, not the §6 gates. Same for
-    # the lead gate (Worker A's module has not landed yet).
+    # The §6 gates are stubbed so these tests exercise
+    # generate_longform's question gate, not the gates. Same for
+    # the lead gate.
     monkeypatch.setattr(pg, "validate_longform",
                         lambda t, c, symbol=None: (
                             (True, c) if c else (False, "Empty content")))
-    monkeypatch.setattr(pg, "validate_article_json",
-                        lambda a, f, p: (True, None, None))
+    monkeypatch.setattr(pg, "collect_article_failures",
+                        lambda a, f, p: [])
     monkeypatch.setattr(pg, "lead_is_unique",
                         lambda t, s, path=None: (True, None))
     monkeypatch.setattr(pg, "record_article_lead",
@@ -310,18 +309,23 @@ def test_longform_impression_gate_retries_then_passes(monkeypatch):
     assert result is not None
     assert len(calls) == 2
     # Attempt 1 ends with a question: the flipped require_question
-    # branch rejects it (validate_article_json is stubbed here, so
-    # this branch is the enforcement under test) and the retry
-    # carries the impression rule as its detail text.
+    # branch rejects it (the §6 gates are stubbed here, so this
+    # branch is the enforcement under test) and the retry carries
+    # the impression rule as its detail text.
     assert "never a question" in calls[1]
     # The first prompt already carries the impression line.
     assert ("THE UNWRITTEN must close on a restrained observation or "
             "impression ending with a period" in calls[0])
 
 
-def test_longform_impression_gate_skips_after_second_failure(monkeypatch):
+def test_longform_impression_gate_skips_on_repeated_failure(monkeypatch):
     import json
 
+    # §3.5 rule 4 (same-failure stall): the impression failure has
+    # no field, so the retry is a full rewrite; the rewrite fails
+    # identically, and a full rewrite that changed nothing gets no
+    # more-specific round — the loop stalls and skips after 2 calls
+    # instead of spending the 3rd call on the same re-roll.
     pg, token, snapshot, calls = _pyr_longform_setup(
         monkeypatch, [json.dumps(_good_article(question=True)),
                       json.dumps(_good_article(question=True))])
