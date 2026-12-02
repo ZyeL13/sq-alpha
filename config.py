@@ -391,6 +391,21 @@ ARTICLE_BANNER_STYLE = os.environ.get("ARTICLE_BANNER_STYLE", "AUTO")
 VISUALS_ENABLED = os.getenv("VISUALS_ENABLED", "false").strip().lower() not in (
     "false", "0", "no", "off")
 
+# ========== UNWRITTEN NOTES (short-form) ==========
+# Kill switch: NOTES_ENABLED=true (default false) routes the
+# experiment short-form modes (pulse / contrarian / onchain)
+# through the Unwritten Notes generator instead of the JSON
+# short-form path. Rotation is untouched — the day plan still
+# picks the mode; only the generation changes. Long-form is
+# never affected, and Notes publish text-only (PIL is retired;
+# the visual is zyel's manual avatar edit). The experiment's
+# question-per-post and checkable-number rules do NOT apply to
+# Notes (owner decision 2 Dec 2026, "coba pake style baru").
+# Read at import; a .env change needs a container restart
+# (docker compose up -d, no rebuild).
+NOTES_ENABLED = os.getenv("NOTES_ENABLED", "false").strip().lower() not in (
+    "false", "0", "no", "off")
+
 # Step 1 experiment variable (spec §1.8): stamped into logs/posts.csv
 # so each row joins to its experiment row in docs/experiments.md.
 PROMPT_VERSION = "json-v1"
