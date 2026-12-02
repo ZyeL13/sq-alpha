@@ -18,7 +18,7 @@ from prompts.styles import (
     verb_for_change,
 )
 from config import (LONGFORM_MAX_TOKENS, LONGFORM_REPAIR_MAX_TOKENS,
-                    LONGFORM_TARGET_WORDS, PROMPT_VERSION,
+                    LONGFORM_TARGET_WORDS, NOTES_ENABLED, PROMPT_VERSION,
                     SHORTFORM_LONG_FORMAT_MAX_TOKENS)
 from generators.json_validate import (ARTICLE_FIELDS, parse_json_reply,
                                       validate_article_json,
@@ -58,6 +58,7 @@ from generators.metaphor_registry import (
     allowed_metaphors as _allowed_metaphors,
     record_metaphor_use as _record_metaphor_use,
 )
+from generators.notes import generate_note
 from generators.story_arcs import (
     classify_arc as _classify_arc,
     frame_for_arc as _frame_for_arc,
@@ -1137,7 +1138,8 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
                   snapshot=None, snapshot_dict: "dict | None" = None,
                   avoid_openers: "list[str] | None" = None,
                   card_type: "str | None" = None,
-                  mode: "str | None" = None) -> Optional[dict]:
+                  mode: "str | None" = None,
+                  notes_store_path: "str | None" = None) -> Optional[dict]:
     """Generate one short-form post as a JSON dict.
 
     Returns {"event", "fact", "interpretation", "angle", "post"} or
@@ -1154,7 +1156,38 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
     ending rule, and the validation loop adds the mode checks +
     the question gate (validate_mode_post) before accepting the
     post — same 1-retry mechanism as every other failure.
+
+    Unwritten Notes switch (owner decision 2 Dec 2026, "coba pake
+    style baru"): when NOTES_ENABLED, the experiment short-form
+    modes generate a Note instead of the JSON short-form post.
+    Rotation is untouched — the day plan still picks the mode;
+    only the generation changes. The returned dict keeps the
+    short-form shape so prepare_draft unwraps it unchanged;
+    angle is "notes:<family>:<image>" and the CSV mode column
+    keeps the rotation slot (the Day-14 split keys on the angle
+    prefix + the 2 Dec switch date — see the charter).
+    `notes_store_path` overrides the Notes avoid-list store
+    (tests + the re-test driver); None uses the default store.
     """
+    # Notes branch first: no opening angle is drawn or recorded
+    # for a Note (Notes do not use opening angles or reactions),
+    # and the insufficient-insight skip runs inside generate_note
+    # (logged as SKIPPED_NOTES).
+    if mode in ("pulse", "contrarian", "onchain") and NOTES_ENABLED:
+        note = generate_note(token, category, scores,
+                             snapshot_dict=snapshot_dict,
+                             avoid_openers=avoid_openers,
+                             store_path=notes_store_path)
+        if note is not None:
+            meta = llm.last_call_meta or {}
+            LAST_DRAFT_META.clear()
+            LAST_DRAFT_META.update({
+                "angle": note["angle"],
+                "provider": meta.get("provider") or "",
+                "model": meta.get("model") or "",
+            })
+        return note
+
     # Quality over quota: skip before any LLM call when there is
     # genuinely nothing to observe. The reason is audit-logged so the
     # skip rate can be evaluated (Editorial v2 KPI).
@@ -1273,7 +1306,17 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
     # CLEAN REDUNDANT SYMBOL REFERENCES
 
     content = clean_redundant_symbol_references(content, symbol)
-    content = proofread_post(content, symbol)
+    # Bug 2 (30 Nov, $ROBO): proofread's bare-decimal $ step must
+    # know the snapshot's range_position — a 0-1 ratio the model may
+    # cite bare — or it $s it into a phantom price the safety net
+    # then rejects. snapshot_dict is the same dict the prompt and
+    # the validator read; fall back to the enriched token field.
+    range_position = None
+    if snapshot_dict is not None:
+        range_position = snapshot_dict.get("range_position")
+    if range_position is None:
+        range_position = token.get("range_position")
+    content = proofread_post(content, symbol, range_position=range_position)
 
     # Safety net (Bug 1): proofread runs AFTER validation, so a
     # cleaner that mangles a number would otherwise publish

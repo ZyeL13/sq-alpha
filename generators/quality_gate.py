@@ -266,8 +266,15 @@ def clean_redundant_symbol_references(content: str, symbol: str) -> str:
     head, tail = content[:first_end], content[first_end:]
     return head + pattern.sub("the token", tail)
 
-def proofread_post(content: str, symbol: str) -> str:
-    """Clean up formatting, remove redundant phrases, ensure consistent CTA"""
+def proofread_post(content: str, symbol: str, range_position=None) -> str:
+    """Clean up formatting, remove redundant phrases, ensure consistent CTA.
+
+    `range_position` (optional): the snapshot's 0-1 range-position
+    ratio. When given, a bare decimal that is a rounded rendering
+    of it is left alone by step 5 — it is a ratio, not a price
+    (Bug 2, 30 Nov $ROBO). Callers that do not pass it keep the old
+    behaviour: every bare 4+-decimal number gets $.
+    """
     import re
     
     if not content or not symbol:
@@ -303,6 +310,22 @@ def proofread_post(content: str, symbol: str) -> str:
         # beri $ (mis. +10.5885% harus tetap +10.5885%).
         if next_char_pos < len(content) and content[next_char_pos] == '%':
             return match.group(0)
+        # Bug 2 (30 Nov, $ROBO): a bare decimal that is a rounded
+        # rendering of the snapshot's range_position (a 0-1 ratio,
+        # e.g. 0.2146 for 0.21463414634146338) is NOT a price — do
+        # not $ it, or the post-proofread safety net rejects the
+        # draft on the phantom "$0.2146". Rounding-equality, NOT a
+        # tolerance band: round(snapshot, N cited decimals) must
+        # equal the cited value, so a real sub-$1 price that merely
+        # sits near range_position (e.g. 0.2147) still gets $.
+        if range_position is not None:
+            try:
+                rp = float(range_position)
+                decimals = len(num_str.split(".")[1])
+                if round(rp, decimals) == float(num_str):
+                    return match.group(0)
+            except (TypeError, ValueError):
+                pass
         try:
             num = float(num_str)
             if num < 0.001:
@@ -321,6 +344,8 @@ def proofread_post(content: str, symbol: str) -> str:
     # ("$1,292,$224.54"). Lookbehind juga menolak "," dan digit, jadi
     # grup digit yang merupakan bagian dari angka berkoma (atau dari
     # angka yang lebih panjang) tidak pernah cocok.
+    # Bug 2 (30 Nov): a bare decimal that rounds to range_position
+    # is skipped inside format_price above (range_position kwarg).
     content = re.sub(r'(?<![\$,0-9])(\d+\.\d{4,})', format_price, content)
     
     # 6. Jika tidak ada blank line, pecah berdasarkan kalimat
