@@ -13,6 +13,7 @@ import json
 
 from generators.quality_gate import clean_redundant_symbol_references, proofread_post
 from prompts.rebate import REBATE_SYSTEM
+import pytest
 
 # Post asli dari user (2026-11-09), $ETH muncul 4 kali.
 USER_POST = """$ETH activity increased alongside the move.
@@ -42,6 +43,19 @@ price of the token stayed around $2235.54 despite the small -0.2% move, which se
 
 buyers continued showing up near current levels, and the reaction looks smaller than what might be expected after such volume.
 """
+
+
+@pytest.fixture(autouse=True)
+def _legacy_json_shortform_path(monkeypatch):
+    """Pin the legacy JSON short-form path: this file's tests were
+    written against generate_post's old JSON behavior. The dedicated
+    short-post path (3 Dec 2026, SHORTPOST_ENABLED, default true)
+    routes first; disable it here so these tests keep testing the
+    path they pin. New-path behavior is covered in
+    tests/test_shortpost.py."""
+    import generators.post_generator as pg
+
+    monkeypatch.setattr(pg, "SHORTPOST_ENABLED", False)
 
 
 def test_cleaner_user_post_four_mentions_become_one():

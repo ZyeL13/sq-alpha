@@ -19,7 +19,7 @@ from prompts.styles import (
 )
 from config import (LONGFORM_MAX_TOKENS, LONGFORM_REPAIR_MAX_TOKENS,
                     LONGFORM_TARGET_WORDS, NOTES_ENABLED, PROMPT_VERSION,
-                    SHORTFORM_LONG_FORMAT_MAX_TOKENS)
+                    SHORTFORM_LONG_FORMAT_MAX_TOKENS, SHORTPOST_ENABLED)
 from generators.json_validate import (ARTICLE_FIELDS, collect_article_failures,
                                       parse_json_reply,
                                       validate_draft_json)
@@ -59,6 +59,7 @@ from generators.metaphor_registry import (
     record_metaphor_use as _record_metaphor_use,
 )
 from generators.notes import generate_note
+from generators.shortpost import generate_shortpost
 from generators.story_arcs import (
     classify_arc as _classify_arc,
     frame_for_arc as _frame_for_arc,
@@ -1790,6 +1791,18 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
     the question gate (validate_mode_post) before accepting the
     post — same 1-retry mechanism as every other failure.
 
+    Dedicated short-post path (owner brief 3 Dec 2026): when
+    SHORTPOST_ENABLED (default true), ALL short-form generation
+    goes through generators/shortpost.py — ahead of the Notes
+    branch and ahead of the JSON path — because the brief
+    supersedes Notes' no-numbers rule (the owner's own HYPE
+    rewrite uses a number). The new path is not gated on `mode`,
+    so it cannot be bypassed the way the Notes branch was on
+    2 Dec (mode=None when the experiment is inactive -> old
+    JSON path). Notes stays reachable when SHORTPOST_ENABLED is
+    false. The returned dict keeps the short-form shape so
+    prepare_draft unwraps it unchanged; angle is "shortpost".
+
     Unwritten Notes switch (owner decision 2 Dec 2026, "coba pake
     style baru"): when NOTES_ENABLED, the experiment short-form
     modes generate a Note instead of the JSON short-form post.
@@ -1802,7 +1815,26 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
     `notes_store_path` overrides the Notes avoid-list store
     (tests + the re-test driver); None uses the default store.
     """
-    # Notes branch first: no opening angle is drawn or recorded
+    # Dedicated short-post path first (3 Dec 2026): the brief's
+    # identity applies to every short post, whatever the mode.
+    # The insufficient-insight skip runs inside
+    # generate_shortpost (logged as SKIPPED_SHORTPOST).
+    if SHORTPOST_ENABLED:
+        post = generate_shortpost(token, category, scores,
+                                  snapshot=snapshot,
+                                  snapshot_dict=snapshot_dict,
+                                  avoid_openers=avoid_openers)
+        if post is not None:
+            meta = llm.last_call_meta or {}
+            LAST_DRAFT_META.clear()
+            LAST_DRAFT_META.update({
+                "angle": post["angle"],
+                "provider": meta.get("provider") or "",
+                "model": meta.get("model") or "",
+            })
+        return post
+
+    # Notes branch: no opening angle is drawn or recorded
     # for a Note (Notes do not use opening angles or reactions),
     # and the insufficient-insight skip runs inside generate_note
     # (logged as SKIPPED_NOTES).

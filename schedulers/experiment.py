@@ -11,14 +11,22 @@ any day. The Day-12 second post (10:30-12:00 WIB poll/question
 post, exploratory n=1) is a manual action and is NOT implemented
 here.
 
-The experiment flag IS the post window flag: the experiment is
-active exactly when EXPERIMENT_POST_WINDOW parses (see
-schedulers/timing.py). When inactive, current_day_plan returns
-None and the orchestrator behaves exactly as today.
+The experiment flag used to BE the post window flag: the
+experiment was active exactly when EXPERIMENT_POST_WINDOW
+parsed (see schedulers/timing.py). That coupling silently
+killed the experiment — and with it the mode and the Notes
+routing — when the window was removed from .env on 2 Dec
+~12:05 to open posting hours (every pool draft fell through
+to the old JSON short-form path). Since 3 Dec 2026 the flag
+is decoupled: the experiment is active when the window is
+configured OR EXPERIMENT_ACTIVE=true (config.py). When
+inactive, current_day_plan returns None and the orchestrator
+behaves exactly as today.
 """
 import csv
 import os
 
+from config import EXPERIMENT_ACTIVE
 from schedulers.timing import experiment_window_active
 from storage import posts_csv
 
@@ -68,10 +76,15 @@ EXPERIMENT_SCHEDULE = (
 
 
 def experiment_active() -> bool:
-    """True exactly when the experiment post window is configured
-    (schedulers/timing.experiment_window_active). The window flag IS
-    the experiment flag."""
-    return experiment_window_active()
+    """True when the experiment post window is configured
+    (schedulers/timing.experiment_window_active) OR the
+    EXPERIMENT_ACTIVE env flag is on (config.EXPERIMENT_ACTIVE).
+    The flag exists because the window flag used to BE the
+    experiment flag, and removing the window to open posting
+    hours on 2 Dec silently killed the rotation, the mode, and
+    the Notes routing. The flag defaults to false so the
+    experiment stays opt-in."""
+    return experiment_window_active() or EXPERIMENT_ACTIVE
 
 
 def experiment_post_count(csv_path=None) -> int:

@@ -87,6 +87,19 @@ _PULSE_POST = ("$XYZ jumped +5.0% to $1.50 on $1.0M of volume.\n"
                "does the bid hold, or does the move fade first?")
 
 
+@pytest.fixture(autouse=True)
+def _legacy_json_shortform_path(monkeypatch):
+    """Pin the legacy JSON short-form path: this file's tests were
+    written against generate_post's old JSON behavior. The dedicated
+    short-post path (3 Dec 2026, SHORTPOST_ENABLED, default true)
+    routes first; disable it here so these tests keep testing the
+    path they pin. New-path behavior is covered in
+    tests/test_shortpost.py."""
+    import generators.post_generator as pg
+
+    monkeypatch.setattr(pg, "SHORTPOST_ENABLED", False)
+
+
 @pytest.mark.parametrize("mode,post", [
     ("contrarian", _CONTRARIAN_POST),
     ("onchain", _ONCHAIN_POST),
