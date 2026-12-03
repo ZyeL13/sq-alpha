@@ -343,6 +343,41 @@ VISUALS_ENABLED = os.getenv("VISUALS_ENABLED", "false").strip().lower() not in (
 NOTES_ENABLED = os.getenv("NOTES_ENABLED", "false").strip().lower() not in (
     "false", "0", "no", "off")
 
+# ========== DEDICATED SHORT POSTS (Zyel storytelling identity) ==========
+# Kill switch: SHORTPOST_ENABLED=true (default true) routes ALL
+# short-form generation through generators/shortpost.py instead
+# of the JSON short-form path (and, while true, ahead of Notes).
+# The owner brief of 3 Dec 2026 supersedes Notes' strictest rule:
+# Notes forbids ALL numbers, while the brief allows one number
+# when it materially strengthens the narrative — so the live
+# engine is now the dedicated short-post path. Notes is NOT
+# deleted: it stays reachable through generate_note and through
+# generate_post when this flag is off, and its framework prompt
+# stays verbatim. Flip this flag to false to restore Notes as
+# the engine (with the experiment flag below on, the rotation
+# modes still reach the Notes branch). Read at import; a .env
+# change needs a container restart (docker compose up -d, no
+# rebuild).
+SHORTPOST_ENABLED = os.getenv("SHORTPOST_ENABLED", "true").strip().lower() not in (
+    "false", "0", "no", "off")
+
+# ========== EXPERIMENT DECOUPLING (root cause, 2 Dec 2026) ==========
+# EXPERIMENT_ACTIVE=true (default false) keeps the experiment
+# (rotation + day plan) alive even when no post window is
+# configured. Before this flag, experiment_active() WAS the
+# window check — removing EXPERIMENT_POST_WINDOW from .env on
+# 2 Dec ~12:05 to open posting hours silently killed the
+# rotation, the mode, and the Notes routing, and every pool
+# draft fell through to the old JSON short-form path (HYPE 374
+# chars, PYTH 400 chars, both live that evening). The flag
+# defaults to false so the experiment stays opt-in (existing
+# tests assert inactive-when-no-window); the DEPLOY step is to
+# set EXPERIMENT_ACTIVE=true in the VPS .env. Read at import;
+# a .env change needs a container restart (docker compose up -d,
+# no rebuild).
+EXPERIMENT_ACTIVE = os.getenv("EXPERIMENT_ACTIVE", "false").strip().lower() not in (
+    "false", "0", "no", "off")
+
 # Step 1 experiment variable (spec §1.8): stamped into logs/posts.csv
 # so each row joins to its experiment row in docs/experiments.md.
 PROMPT_VERSION = "json-v1"
