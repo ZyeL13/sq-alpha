@@ -20,6 +20,19 @@ from generators.shortpost import (
     validate_shortpost,
 )
 
+
+@pytest.fixture(autouse=True)
+def _device_store_isolated(monkeypatch, tmp_path):
+    """The device ledger is a file store (template correction,
+    4 Dec 2026). generate_shortpost records every accepted post
+    into it — without isolation, stubbed posts from one test
+    would reject identical stubbed posts in the next test as
+    device_reused, and the suite would write into the real
+    cache/. Each test gets a fresh store."""
+    monkeypatch.setattr(
+        sp, "DEFAULT_DEVICE_STORE_PATH",
+        str(tmp_path / "shortpost_devices.json"))
+
 # --- Live inputs, reconstructed from the published figures --------
 # HYPE (HOT): price $67.97, low $66.85, high $72.21, volume $44.7M,
 # 1.26x the 7d average, range position near the bottom, BTC +0.4%.
@@ -254,10 +267,20 @@ def test_empty_rejected():
 def test_prompt_teaches_method_and_keeps_owner_examples_out():
     prompt = build_shortpost_prompt(HYPE_TOKEN, HYPE_SNAPSHOT,
                                     category="HOT")
-    # The A–E method is in the prompt, in the brief's own terms.
-    assert "central observation" in prompt
-    assert "narrative tension" in prompt
-    assert "narrative device" in prompt
+    # The A–E method is in the prompt (v2, 4 Dec 2026): the angle
+    # is discovered from the data, the shape follows the fact,
+    # metaphor is one option — not the default.
+    assert "most specific checkable fact" in prompt
+    assert "tension in it" in prompt
+    assert "Choose the SHAPE the fact supports" in prompt
+    assert "A metaphor is one option, not the default" in prompt
+    assert "Pick ONE narrative device" not in prompt
+    # Bitcoin only when the divergence IS the observation.
+    assert "divergence from Bitcoin IS the observation" in prompt
+    assert "Never open with a Bitcoin comparison by default" in prompt
+    # The last batch's habits are named so the model avoids them.
+    assert "room going quiet" in prompt
+    assert "Volume ran" in prompt
     # The owner's two rewrites are direction only — their wording
     # and metaphors must NOT appear in the prompt (copying them
     # is the anti-template rule).
@@ -273,6 +296,31 @@ def test_prompt_teaches_method_and_keeps_owner_examples_out():
     # open with the token's name — insert_ticker strips it and
     # the sentence breaks.
     assert "Never use the token's name or symbol" in prompt
+
+
+def test_prompt_hides_btc_when_device_banned():
+    # Default: the BTC figures are in the DATA and the rule is
+    # "mention it only when the divergence IS the observation".
+    snap = {**HYPE_SNAPSHOT, "btc_relative": 0.7}
+    prompt = build_shortpost_prompt(HYPE_TOKEN, snap,
+                                    category="HOT")
+    assert "BTC 24h change" in prompt
+    assert "BTC-relative (points)" in prompt
+    assert "divergence from Bitcoin IS the observation" in prompt
+    # hide_btc: both BTC lines are gone and the rule says so —
+    # the model is not offered the comparison as a lead (the
+    # revised-run-2 failure loop: banned BTC opener <-> invented
+    # number, with the BTC figures still in front of it).
+    prompt = build_shortpost_prompt(HYPE_TOKEN, snap,
+                                    category="HOT", hide_btc=True)
+    assert "BTC 24h change" not in prompt
+    assert "BTC-relative (points)" not in prompt
+    assert "do not mention Bitcoin" in prompt
+    assert "divergence from Bitcoin IS the observation" not in prompt
+    # The rest of the prompt survives the hiding.
+    assert "Write one short market observation" in prompt
+    assert "DATA" in prompt
+    assert "Output only the finished post" in prompt
 
 
 def test_prompt_carries_avoid_openers():
@@ -339,7 +387,7 @@ def test_generate_shortpost_retries_once_on_validation_failure(
     assert seen["calls"] == 2
 
 
-def test_generate_shortpost_rejects_after_two_failures(monkeypatch):
+def test_generate_shortpost_rejects_after_three_failures(monkeypatch):
     seen = _shortpost_stub(monkeypatch, [
         "will rise from here, buy the dip.",
         "will rise from here, buy the dip.",
@@ -347,7 +395,7 @@ def test_generate_shortpost_rejects_after_two_failures(monkeypatch):
     result = generate_shortpost(HYPE_TOKEN, "HOT", {},
                                 snapshot_dict=HYPE_SNAPSHOT)
     assert result is None
-    assert seen["calls"] == 2
+    assert seen["calls"] == 3
 
 
 # --------------------------------------------------- routing
