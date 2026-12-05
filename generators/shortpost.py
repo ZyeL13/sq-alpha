@@ -68,14 +68,50 @@ DESIGN (owner brief, 3 Dec 2026)
   the similarity guard — NOT by banning the owner's own
   example devices ("another green session", mountain/storm)
   outright, which would forbid his own direction.
+
+TEMPLATE CORRECTION (4 Dec 2026)
+---------------------------------
+The character limit was achieved but the writing stayed
+formulaic — an editorial failure, not a length failure.
+Measured on the 3 Dec 20-case batch (n=19): 11/19 posts open
+with a BTC/Bitcoin comparison, 6/19 open with "Volume ran
+... its weekly pace", quiet 6, linger 6, room 4, rhythm 4;
+only 4 distinct devices in the whole batch. The fresh re-run
+on the identical inputs (4 Dec, "current" phase) reproduced
+it: 13/21 BTC-contrast openers. The mechanisms:
+(1) prompt step C forced ONE device from a fixed list of 6 on
+every post — the data maps nearly every case to the same two
+or three devices; (2) the identity lines forced a poetic
+register even when the data supports a direct read; (3) the
+DATA block hands the model BTC change + BTC-relative on every
+case with no rule for when the comparison earns its place;
+(4) diversity was prompt-only + a 0.85 Jaccard guard, and no
+device was ever recorded; (5) EDITORIAL_FORBIDDEN bans single
+words ("whispers") and the model routes around with cousins
+("whisper" singular passed validation).
+The fix is prompt v2 (angle discovered from the data, metaphor
+optional, BTC only when the divergence IS the observation) plus
+a deterministic device-diversity ledger below: the last 3
+devices/openings/closings are recorded in code and the next
+posts may not reuse them. No word bans for quiet/room/linger/
+hover — a post may legitimately say "price hovered near the
+low"; those live in the prompt + ledger, not the validator.
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
+import time
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-Unix platforms
+    fcntl = None
 
 import llm
-from config import SHORTFORM_LONG_FORMAT_MAX_TOKENS
+from config import CACHE_DIR, SHORTFORM_LONG_FORMAT_MAX_TOKENS
 from generators.notes import insert_ticker
 from generators.quality_gate import (
     has_editorial_violation,
@@ -100,12 +136,193 @@ SHORTPOST_BODY_MAX_CHARS = 265
 # one supporting figure. More than that is data repetition.
 SHORTPOST_MAX_NUMBERS = 2
 
+# Attempts per short post (1 initial + 2 retries). Raised from 2
+# on 4 Dec 2026: the device ledger made attempt-1 rejection a
+# NORMAL event (revised run 1: 8/19 cases hit
+# device_reused:btc_contrast_open on attempt 1, and 7 of those
+# then failed on attempt 2 by inventing a number — the single
+# retry left no room to recover). The extra call is the
+# demonstrated-necessary cost of enforcing diversity in code.
+SHORTPOST_MAX_ATTEMPTS = 3
+
+# Device-diversity ledger (template correction, 4 Dec 2026).
+# A device / opening / closing may not repeat within the last
+# DEVICE_LEDGER_WINDOW recorded short posts. With 7 devices
+# there are always >=4 shapes available, so the constraint can
+# never starve the generator. "direct" is never a reuse: it is
+# the fallback shape, always allowed.
+DEVICE_LEDGER_WINDOW = 3
+MAX_STORED_DEVICES = 5
+DEFAULT_DEVICE_STORE_PATH = os.path.join(
+    CACHE_DIR, "shortpost_devices.json")
+
+# Device classifier — the SAME rules as the batch-metrics script
+# (~/workspace/shortpost-template-fix/metrics.py imports these),
+# so the reported numbers and the enforced mechanism cannot
+# drift apart. Priority is the evidence order: the BTC-contrast
+# opener is the dominant template, then the volume lead, then
+# the metaphor families. A post matching none is "direct".
+_BTC_RE = re.compile(r"\b(bitcoin|btc)\b", re.IGNORECASE)
+_ROOM_QUIET_RE = re.compile(
+    r"\b(room|quiet|quieter|whisper|whispers|silence|silent|voice)\b",
+    re.IGNORECASE)
+_LINGER_RE = re.compile(r"\blinger\w*\b", re.IGNORECASE)
+_RHYTHM_RE = re.compile(
+    r"\b(rhythm|pulse|beat|breath|breathe)\b", re.IGNORECASE)
+_VOLUME_LEAD_RE = re.compile(
+    r"^(volume|the tape|a busy)\b", re.IGNORECASE)
+_RANGE_LEAD_RE = re.compile(
+    r"^(near the|near its|sits? around|sat near|lingering near)\b",
+    re.IGNORECASE)
+
+
+def _shortpost_words(text: str) -> list:
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def _shortpost_body(post: str) -> str:
+    """Post text after the '$SYMBOL: ' prefix."""
+    m = re.match(r"^\$[A-Za-z0-9]+[: ]\s*", post or "")
+    return (post or "")[m.end():] if m else (post or "")
+
+
+def _first_sentence(body: str) -> str:
+    parts = re.split(r"(?<=[.!?])\s+", body.strip())
+    return parts[0] if parts else ""
+
+
+def _last_sentence(body: str) -> str:
+    parts = [p for p in re.split(r"(?<=[.!?])\s+", body.strip())
+             if p]
+    return parts[-1] if parts else ""
+
+
+def opening_key(post: str, n: int = 4) -> str:
+    """First n content words of the first sentence, lowercased.
+    The opening construction, as a comparable key."""
+    return " ".join(_shortpost_words(_first_sentence(
+        _shortpost_body(post)))[:n])
+
+
+def closing_key(post: str, n: int = 4) -> str:
+    """First n content words of the last sentence, lowercased."""
+    return " ".join(_shortpost_words(_last_sentence(
+        _shortpost_body(post)))[:n])
+
+
+def classify_device(post: str) -> str:
+    """Single device label for a finished post. The LEAD shape
+    wins: a post that opens with "Volume ran..." is a volume
+    lead even if it mentions "quiet" later, and a post that
+    opens "The room went quiet..." is a quiet-room device, not
+    a volume lead ("the room" is deliberately NOT in the
+    volume-lead pattern). A post matching none is "direct"."""
+    body = _shortpost_body(post)
+    first = _first_sentence(body)
+    if _BTC_RE.search(first):
+        return "btc_contrast_open"
+    if _VOLUME_LEAD_RE.search(body.strip()):
+        return "volume_lead"
+    if _ROOM_QUIET_RE.search(body):
+        return "room_quiet"
+    if _LINGER_RE.search(body):
+        return "linger"
+    if _RHYTHM_RE.search(body):
+        return "rhythm_pulse"
+    if _RANGE_LEAD_RE.search(body.strip()):
+        return "range_lead"
+    return "direct"
+
+
+def _load_device_ledger(path: str) -> list:
+    """Tolerant read of the device store (same pattern as
+    generators/notes.py _load_recent_notes: a bad store never
+    blocks a publish — it reads as empty and the failure is
+    logged)."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as exc:
+        logger.warning("shortpost: unreadable device store %s "
+                       "(%s); treating as empty", path, exc)
+        return []
+    if not isinstance(data, list):
+        logger.warning("shortpost: store %s is not a list; "
+                       "treating as empty", path)
+        return []
+    return [u for u in data
+            if isinstance(u, dict)
+            and isinstance(u.get("device"), str)
+            and isinstance(u.get("opening_key"), str)
+            and isinstance(u.get("closing_key"), str)]
+
+
+def recent_devices(path=None, limit: int = MAX_STORED_DEVICES) -> list:
+    """Recent short-post devices, most recent last (each
+    {"device", "opening_key", "closing_key", "symbol", "ts"})."""
+    path = path or DEFAULT_DEVICE_STORE_PATH
+    return _load_device_ledger(path)[-limit:]
+
+
+def record_device_use(post: str, symbol: str, path=None) -> None:
+    """Record one post's device + opening + closing keys,
+    keeping only the last 5. File errors are logged and
+    swallowed: recording must never break a publish.
+
+    The read-modify-write runs under an exclusive lock on a
+    sidecar file (<path>.lock) and the write is atomic (temp
+    file + os.replace): two simultaneous generations must not
+    clobber each other's entries or interleave bytes into a
+    corrupt store. Final review (5 Dec 2026): a rendezvous
+    test with two processes recording at the same instant
+    reproduced BOTH failures on the unlocked code — a lost
+    entry, and a store file with interleaved JSON ("Extra
+    data"). Readers need no lock: os.replace makes them see
+    the old or the new complete file, never a partial one."""
+    path = path or DEFAULT_DEVICE_STORE_PATH
+    entry = {
+        "device": classify_device(post),
+        "opening_key": opening_key(post),
+        "closing_key": closing_key(post),
+        "symbol": symbol,
+        "ts": time.time(),
+    }
+    tmp_path = f"{path}.{os.getpid()}.tmp"
+    lock_f = None
+    try:
+        if fcntl is not None:
+            lock_f = open(path + ".lock", "a+")
+            fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
+        uses = _load_device_ledger(path)
+        uses.append(entry)
+        uses = uses[-MAX_STORED_DEVICES:]
+        with open(tmp_path, "w") as f:
+            json.dump(uses, f)
+        os.replace(tmp_path, path)
+    except OSError as exc:
+        logger.warning("shortpost: cannot record device use "
+                       "in %s (%s)", path, exc)
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+    finally:
+        if lock_f is not None:
+            try:
+                fcntl.flock(lock_f.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            lock_f.close()
+
 # System prompt for this path ONLY (see module docstring: the
 # shared REBATE_SYSTEM_CORE frames the writer as an analyst).
 SHORTPOST_SYSTEM_PROMPT = (
     "You are Zyel, an observer documenting unusual behavior in "
     "the crypto market. You write short observations, not market "
-    "reports. Never give buy or sell advice, never make profit "
+    "reports. Prefer a precise observation over decorative "
+    "language. Never give buy or sell advice, never make profit "
     "claims, never promote anything, never present a post as "
     "financial advice. Use only the DATA given. Never invent "
     "metrics, levels, catalysts, or sentiment."
@@ -178,13 +395,18 @@ _UNIT_RE = re.compile(r"[\$%x]|[KMB]\b|million|billion|thousand",
                       re.IGNORECASE)
 
 
-def _prompt_facts(token, snapshot_dict) -> list:
+def _prompt_facts(token, snapshot_dict, hide_btc=False) -> list:
     """Compact research-pack facts for the prompt. Only figures
     the validator can trace are listed as citable numbers; the
     range position/width describe SHAPE (near the low, wide
     range), and the prompt says so — a %-citation of the range
     width would fail validation, so the model is steered away
-    from citing it."""
+    from citing it. hide_btc: omit the two Bitcoin lines (the
+    device ledger banned btc_contrast_open for this post, so
+    the comparison is not offered as a lead at all — revised
+    run 2 showed the model oscillating between a banned BTC
+    opener and an invented number when the BTC figures stayed
+    in the DATA)."""
     d = snapshot_dict or {}
     token = token or {}
     facts = []
@@ -203,9 +425,10 @@ def _prompt_facts(token, snapshot_dict) -> list:
                                 token.get("volume_7d_avg")))
     _add("24h high", d.get("high", token.get("high_24h")))
     _add("24h low", d.get("low", token.get("low_24h")))
-    _add("BTC 24h change", d.get("btc_change",
-                                 token.get("btc_change_24h")))
-    _add("BTC-relative (points)", d.get("btc_relative"))
+    if not hide_btc:
+        _add("BTC 24h change", d.get("btc_change",
+                                     token.get("btc_change_24h")))
+        _add("BTC-relative (points)", d.get("btc_relative"))
     rp = d.get("range_position", token.get("range_position"))
     if rp is not None:
         facts.append(f"- range position: {rp} (0 = session low, "
@@ -221,35 +444,57 @@ def _prompt_facts(token, snapshot_dict) -> list:
 
 
 def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
-                           category=None) -> str:
-    """The dedicated short-post prompt: identity + the A–E
-    working method + hard rules + narrative devices + data.
-    One call only. The owner's two example rewrites are NOT
-    included — they establish direction, never templates; putting
-    them in the prompt would invite the model to copy their
-    wording and metaphors."""
+                           category=None, used_devices=None,
+                           hide_btc=False) -> str:
+    """The dedicated short-post prompt (v2, 4 Dec 2026): identity
+    + the A–E working method + hard rules + data. One call only.
+    The owner's two example rewrites are NOT included — they
+    establish direction, never templates; putting them in the
+    prompt would invite the model to copy their wording and
+    metaphors.
+
+    v2 vs v1: the angle is DISCOVERED from the data, not picked
+    from a fixed device list. Storytelling is not synonymous
+    with metaphor — a strong post can be direct, skeptical,
+    ironic, analytical, or narrative, whichever shape the fact
+    supports. Bitcoin is mentioned only when the divergence IS
+    the observation, never as the default opening. The observed
+    habits of the last batch are named so the model can avoid
+    them; the device ledger (used_devices, code-fed) enforces
+    the streak break."""
     symbol = (token or {}).get("symbol", "?")
-    facts = "\n".join(_prompt_facts(token, snapshot_dict))
+    facts = "\n".join(_prompt_facts(token, snapshot_dict,
+                                    hide_btc=hide_btc))
     cat = f" (category: {category})" if category else ""
+    if hide_btc:
+        btc_rule = (
+            "- Bitcoin: no Bitcoin figures are in the DATA for "
+            "this post — do not mention Bitcoin. Write about "
+            "this token's own data.\n")
+    else:
+        btc_rule = (
+            "- Bitcoin: mention it only when the token's "
+            "divergence from Bitcoin IS the observation. Never "
+            "open with a Bitcoin comparison by default.\n")
     prompt = (
         "Write one short market observation as Zyel — an observer "
         "documenting unusual behavior, not an analyst explaining "
-        "it. Observational, not instructional. Subtle, not "
-        "dramatic. Story-driven, not report-driven. Cryptic when "
-        "appropriate, but still understandable. Intelligent "
-        "without trying to sound intelligent.\n\n"
+        "it. One precise, memorable line about what actually "
+        "happened. Direct when the fact is direct; dry or ironic "
+        "when the fact invites it; metaphorical only when the "
+        "image earns its place. Prefer a precise observation over "
+        "decorative language. Intelligent without trying to sound "
+        "intelligent.\n\n"
         "Work in this order, in your head, before writing:\n"
-        "A. Find the central observation — what is actually "
-        "unusual, contradictory, repetitive, or noteworthy in "
-        "this data?\n"
-        "B. Find the narrative tension — what makes it "
-        "interesting beyond its numerical value?\n"
-        "C. Pick ONE narrative device: a familiar pattern "
-        "repeating; activity without visible progress; strength "
-        "that has not yet proven itself; a crowded room suddenly "
-        "going quiet; a signal that looks meaningful but stays "
-        "inconclusive; a character or system behaving "
-        "differently from expectations.\n"
+        "A. Find the single most specific checkable fact — the "
+        "one a reader could not guess from the category alone.\n"
+        "B. Is there tension in it, or is the fact itself the "
+        "story?\n"
+        "C. Choose the SHAPE the fact supports — a direct "
+        "statement, dry irony, a skeptical note, a contrast, "
+        "pattern recognition, or a metaphor. A metaphor is one "
+        "option, not the default; use it only when it says "
+        "something the plain fact cannot.\n"
         "D. Write the observation as one compact standalone "
         "piece.\n"
         "E. Delete every sentence that merely explains what the "
@@ -277,13 +522,22 @@ def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
         "- The range position and range width describe shape "
         "('near the low', 'a wide range'), not amounts — do not "
         "cite them as figures.\n"
+        + btc_rule +
+        "- The last batch fell into habits — do not repeat them: "
+        "opening with 'Bitcoin slipped...' / 'while BTC...'; "
+        "describing volume as a room going quiet, a pulse, a "
+        "rhythm, a breath; 'lingered' as the default verb; "
+        "'Volume ran...' as the default opening. If your draft "
+        "could describe any token in the same category, it is "
+        "not specific enough — rewrite it around the one fact "
+        "that belongs to THIS token.\n"
         "- Do not open or close like a market report ('The token "
         "is at $X on $Y volume...', 'follow-through would change "
-        "that read', 'time will tell', 'the market is watching').\n"
-        "- Do not use the same opening or closing structure as "
-        "your recent posts, and do not lean on mountain, storm, "
-        "battlefield, or chess imagery in every post — vary the "
-        "device.\n\n"
+        "that read', 'time will tell', 'the market is watching'). "
+        "Do not use the same opening or closing structure as "
+        "your recent posts. A batch of posts that all open with "
+        "a comparison, or all close with a quiet image, is a "
+        "template, not a voice.\n\n"
         f"DATA — verified current market conditions for "
         f"${symbol}{cat}:\n{facts}\n\n"
         "Do not include the ticker in your reply; it is added in "
@@ -293,6 +547,26 @@ def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
         "including the ticker.\n\n"
         "Output only the finished post."
     )
+    if used_devices:
+        recent = [u for u in used_devices[-DEVICE_LEDGER_WINDOW:]
+                  if isinstance(u, dict)]
+        devices = sorted({u.get("device") for u in recent
+                          if u.get("device") not in (None, "direct")})
+        openings = [u.get("opening_key") for u in recent
+                    if u.get("opening_key")]
+        closings = [u.get("closing_key") for u in recent
+                    if u.get("closing_key")]
+        lines = []
+        if devices:
+            lines.append("devices: " + ", ".join(devices))
+        if openings:
+            lines.append("openings: " + "; ".join(openings))
+        if closings:
+            lines.append("closings: " + "; ".join(closings))
+        if lines:
+            prompt += (
+                "\n\nRecently used — do not reuse any of these:\n"
+                + "\n".join(f"- {ln}" for ln in lines))
     if avoid_openers:
         prompt += (
             "\n\nDo not open like any of these recent posts:\n"
@@ -362,13 +636,21 @@ def _bare_matches(value: float, matchable: dict) -> bool:
 
 
 def validate_shortpost(post, symbol, token=None, snapshot=None,
-                       snapshot_dict=None):
+                       snapshot_dict=None, used=None):
     """Validate a finished short post (ticker already inserted).
     Returns (True, cleaned_text) or (False, reason). Every check
     is deterministic in code — length, structure, phrases, and
     numbers are never left to the model. The checks run in the
     same order as validate_note where they overlap (length,
-    ticker, structure, phrases, numbers, leak/violation)."""
+    ticker, structure, phrases, numbers, leak/violation).
+
+    `used` (optional): recent device-ledger entries. When given,
+    the post's device / opening / closing must not repeat any of
+    the last DEVICE_LEDGER_WINDOW entries — the template
+    correction (4 Dec 2026). "direct" is never a reuse. All three
+    checks are exact-match on code-derived keys, so a good post
+    cannot false-positive: it opens and closes differently by
+    construction."""
     if not post or not post.strip():
         return False, "empty"
     if "\n" in post:
@@ -392,6 +674,22 @@ def validate_shortpost(post, symbol, token=None, snapshot=None,
     # retry rewrites the opening instead of publishing it.
     if body.lower().startswith("and "):
         return False, "leading_conjunction"
+    # Device-diversity ledger (template correction, 4 Dec 2026):
+    # the post must not reuse the device, opening, or closing of
+    # any of the last DEVICE_LEDGER_WINDOW recorded posts.
+    if used:
+        recent = [u for u in used[-DEVICE_LEDGER_WINDOW:]
+                  if isinstance(u, dict)]
+        device = classify_device(text)
+        if device != "direct" and device in {
+                u.get("device") for u in recent}:
+            return False, f"device_reused:{device}"
+        okey = opening_key(text)
+        if okey and okey in {u.get("opening_key") for u in recent}:
+            return False, "opening_reused"
+        ckey = closing_key(text)
+        if ckey and ckey in {u.get("closing_key") for u in recent}:
+            return False, "closing_reused"
     lowered = text.lower()
     for label in SECTION_LABELS:
         if re.search(rf"\b{re.escape(label)}\b", lowered):
@@ -452,17 +750,19 @@ def _shortpost_fact_summary(token, snapshot_dict) -> str:
 # ----------------------------------------------------------------
 
 def generate_shortpost(token, category, scores, snapshot=None,
-                       snapshot_dict=None, avoid_openers=None):
+                       snapshot_dict=None, avoid_openers=None,
+                       device_store_path=None):
     """Generate one short post through the full production path.
 
     Returns {"event", "fact", "interpretation", "angle", "post"}
     or None — the same dict shape generate_post returns, so
     prepare_draft unwraps it unchanged. "angle" is "shortpost"
     so the CSV angle column identifies the new engine (vs
-    "notes:..." and the old reaction/angle names). One
-    validation retry, then the draft is skipped — never silently
-    truncated. The path writes nothing except add_to_recent (the
-    same recent-posts list the similarity guard reads); no
+    "notes:..." and the old reaction/angle names). Two
+    validation retries, then the draft is skipped — never silently
+    truncated. The path writes the device ledger (its own store,
+    never the Notes store) plus add_to_recent (the same
+    recent-posts list the similarity guard reads); no
     angle/metaphor/lead store is touched.
     """
     symbol = token.get("symbol", "?")
@@ -472,18 +772,66 @@ def generate_shortpost(token, category, scores, snapshot=None,
         audit_logger.info(f"SKIPPED_SHORTPOST|{symbol}|{category}|"
                           f"{skip_reason}")
         return None
+    # Device-diversity ledger (template correction, 4 Dec 2026):
+    # the last recorded devices/openings/closings are fed to the
+    # prompt AND enforced by the validator, so the streak break
+    # does not depend on the model obeying the prompt alone.
+    # When btc_contrast_open is in the window, the Bitcoin
+    # figures are also withheld from the DATA: revised run 2
+    # showed the model oscillating between a banned BTC opener
+    # and an invented number while the BTC figures stayed in
+    # front of it — removing the fuel breaks the loop.
+    used = recent_devices(path=device_store_path)
+    hide_btc = "btc_contrast_open" in {
+        u.get("device")
+        for u in used[-DEVICE_LEDGER_WINDOW:]
+        if isinstance(u, dict)}
     prompt = build_shortpost_prompt(token, snapshot_dict,
                                     avoid_openers=avoid_openers,
-                                    category=category)
+                                    category=category,
+                                    used_devices=used,
+                                    hide_btc=hide_btc)
     failure_note = None
     post = None
-    for attempt in (1, 2):
+    for attempt in range(1, SHORTPOST_MAX_ATTEMPTS + 1):
         current_prompt = prompt
         if failure_note is not None:
+            # A reuse failure needs more than "fix ONLY that":
+            # revised run 1 showed the model answering a
+            # device_reused rejection by inventing a precise
+            # number (7/9 fails ended number_not_in_snapshot on
+            # attempt 2). Name the required rewrite explicitly.
+            if failure_note.startswith(
+                    ("device_reused", "opening_reused",
+                     "closing_reused")):
+                hint = ("Rewrite the post with a different shape "
+                        "— a direct observation of this token's "
+                        "own data. Use only figures from the "
+                        "DATA above; do not invent numbers or "
+                        "percentages.")
+            elif failure_note.startswith("number_not_in_snapshot"):
+                # Revised run 3: the model repeated the same
+                # invented figure on all 3 attempts (SPK kept
+                # "1.849%") — the code-shaped reason alone does
+                # not tell it WHICH figure is fabricated. Name it
+                # in plain language. Final review (5 Dec 2026,
+                # TREE): the model also drops the minus sign off
+                # a true negative figure (7.473% for -7.473%) —
+                # tell it to preserve the sign or omit the
+                # figure, per the owner's direction.
+                detail = failure_note.split(":", 1)[1]
+                hint = (f"Drop the figure(s) {detail} — they are "
+                        "not in the DATA as written. If a figure "
+                        "in the DATA is negative, preserve its "
+                        "minus sign or omit the figure entirely. "
+                        "Use only figures from the DATA above; do "
+                        "not invent numbers or percentages.")
+            else:
+                hint = "Fix ONLY that."
             current_prompt = (
                 prompt + "\n\nYour previous reply failed validation: "
-                f"{failure_note}. Fix ONLY that and reply with the "
-                "finished post only.")
+                f"{failure_note}. {hint} Reply with the finished "
+                "post only.")
         content = generate(current_prompt,
                            system_prompt=SHORTPOST_SYSTEM_PROMPT,
                            category=category, output_format="json",
@@ -494,7 +842,8 @@ def generate_shortpost(token, category, scores, snapshot=None,
             return None
         candidate = insert_ticker(content, symbol)
         ok, result = validate_shortpost(candidate, symbol, token,
-                                        snapshot, snapshot_dict)
+                                        snapshot, snapshot_dict,
+                                        used=used)
         if ok:
             post = result
             break
@@ -512,6 +861,7 @@ def generate_shortpost(token, category, scores, snapshot=None,
                           "too_similar")
         return None
     add_to_recent(post)
+    record_device_use(post, symbol, path=device_store_path)
     meta = llm.last_call_meta or {}
     audit_logger.info(
         f"GENERATED_SHORTPOST|{symbol}|{category}|{len(post)}_chars"

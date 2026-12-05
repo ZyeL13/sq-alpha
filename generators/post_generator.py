@@ -1773,7 +1773,8 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
                   avoid_openers: "list[str] | None" = None,
                   card_type: "str | None" = None,
                   mode: "str | None" = None,
-                  notes_store_path: "str | None" = None) -> Optional[dict]:
+                  notes_store_path: "str | None" = None,
+                  device_store_path: "str | None" = None) -> Optional[dict]:
     """Generate one short-form post as a JSON dict.
 
     Returns {"event", "fact", "interpretation", "angle", "post"} or
@@ -1814,6 +1815,8 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
     prefix + the 2 Dec switch date — see the charter).
     `notes_store_path` overrides the Notes avoid-list store
     (tests + the re-test driver); None uses the default store.
+    `device_store_path` overrides the short-post device-ledger
+    store the same way (template correction, 4 Dec 2026).
     """
     # Dedicated short-post path first (3 Dec 2026): the brief's
     # identity applies to every short post, whatever the mode.
@@ -1823,7 +1826,8 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
         post = generate_shortpost(token, category, scores,
                                   snapshot=snapshot,
                                   snapshot_dict=snapshot_dict,
-                                  avoid_openers=avoid_openers)
+                                  avoid_openers=avoid_openers,
+                                  device_store_path=device_store_path)
         if post is not None:
             meta = llm.last_call_meta or {}
             LAST_DRAFT_META.clear()
