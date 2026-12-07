@@ -102,9 +102,15 @@ LLM_PROVIDERS = {
     },
     # DeepSeek deepseek-flash (V4.1 Flash). NOT free — pay per
     # token, ~$0.15 in / $0.60 out per 1M tokens off-peak (~$0.0004/post).
-    # Disabled until topped up (2026-11-09). deepseek-v4-flash is a
-    # legacy alias; deepseek-flash is canonical.
-    # Note: thinking_mode was removed — it was never sent in the payload.
+    # Funded 8 Dec 2026 ($2.00 top-up); key in the app .env.
+    # Thinking (api-docs.deepseek.com/guides/thinking_mode/): ON
+    # by default at effort high, so the config default below is an
+    # EXPLICIT disabled — build_payload always sends the field,
+    # and the short-post path passes thinking="disabled" per call.
+    # enabled stays False ON PURPOSE: the default weight rotation
+    # (articles) must never pick DeepSeek — the short-post path
+    # lists it explicitly and allow_disabled lets it through.
+    # deepseek-v4-flash is a legacy alias; deepseek-flash is canonical.
     "deepseek": {
         "api_key": DEEPSEEK_API_KEY,
         "api_url": "https://api.deepseek.com/v1/chat/completions",
@@ -112,7 +118,12 @@ LLM_PROVIDERS = {
         "max_tokens": 600,
         "temperature": 0.69,
         "top_p": 0.9,
-        "requests_per_minute": 10,
+        "thinking": {"type": "disabled"},
+        "reasoning_effort": "high",
+        # 30/min, not 10 — the local 10/min guard is for shared
+        # free tiers; the paid DeepSeek API has no 10 RPM limit
+        # and 30 still throttles runaway loops (bench, 8 Dec 2026).
+        "requests_per_minute": 30,
         "enabled": False,
         "weight": 4,
     },

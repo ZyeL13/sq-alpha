@@ -24,7 +24,7 @@ def test_config_models_are_current():
     assert config.LLM_PROVIDERS["groq"]["reasoning_effort"] == "low"
     assert config.LLM_PROVIDERS["groq"]["include_reasoning"] is False
     assert config.LLM_PROVIDERS["deepseek"]["model"] == "deepseek-flash"
-    assert config.LLM_PROVIDERS["deepseek"]["enabled"] is False  # not topped up
+    assert config.LLM_PROVIDERS["deepseek"]["enabled"] is False  # funded 8 Dec 2026, but scoped to the short-post explicit list — the default rotation (articles) must never pick it
     assert "thinking_mode" not in config.LLM_PROVIDERS["deepseek"]
     # meta/llama-3.3-70b-instruct retired 2026-08-26 (HTTP 410 Gone).
     # NIM stays disabled until a replacement is verified live.

@@ -26,14 +26,31 @@ from tests.test_shortpost import (
     _shortpost_stub,
 )
 
-BTC_POST = "$AT: Bitcoin slipped while AT stayed near the day's high."
+# NOTE (8 Dec 2026): every fixture below is padded past the
+# 25-word floor with a device-neutral second sentence. The tails
+# avoid every device trigger (bitcoin, room/quiet/voice,
+# linger, rhythm/pulse, volume/the-tape leads) and each has a
+# distinct closing key, so ledger tests still see distinct
+# closings. Leads are untouched, so devices are unchanged.
+BTC_POST = ("$AT: Bitcoin slipped while AT stayed near the day's "
+            "high. Evening came the way morning left, with "
+            "nothing new to add and nothing left to take.")
 VOLUME_POST = ("$MEME: Volume ran nearly seven times its weekly pace, "
-               "yet price sits in the lower part of a wide range.")
-ROOM_POST = "$WLFI: The slide is sharp, but the room is unusually quiet."
-LINGER_POST = "$HYPE: A little green, still lingering near the floor."
+               "yet price sits in the lower part of a wide range. "
+               "The day ended where it started, with nothing new "
+               "to add.")
+ROOM_POST = ("$WLFI: The slide is sharp, but the room is unusually "
+             "quiet. The afternoon folded the way it opened, with "
+             "nothing new to add and nothing left.")
+LINGER_POST = ("$HYPE: A little green, still lingering near the "
+               "floor. The hours passed the way they began, with "
+               "nothing new to add and nothing left to take.")
 DIRECT_POST = ("$STRK: More traffic than usual, with price still "
-               "pressed near the day's floor.")
-RANGE_POST = "$T: Near the day's low, it barely moved all session."
+               "pressed near the day's floor. Night arrived the "
+               "way daylight left, with nothing new to add or take today.")
+RANGE_POST = ("$T: Near the day's low, it barely moved all session. "
+              "Morning broke the way night ended, with nothing new "
+              "to add and nothing left to take.")
 
 # TREE (LOSERS) — the recorded run-4 snapshot (5 Dec 2026 final
 # review): change_24h -7.473%, BTC change -1.849%,
@@ -203,7 +220,9 @@ def _used(*posts):
 def test_validate_rejects_device_reuse_within_window():
     used = _used(BTC_POST)
     ok, reason = validate_shortpost(
-        "$SOL: Bitcoin slipped; it stayed near the high.",
+        "$SOL: Bitcoin slipped; it stayed near the high. Dusk "
+        "settled the way dawn arrived, with nothing new to add "
+        "and nothing left to take from the day.",
         "SOL", used=used)
     assert (ok, reason) == (False, "device_reused:btc_contrast_open")
 
@@ -212,7 +231,9 @@ def test_validate_allows_device_reuse_outside_window():
     used = _used(BTC_POST, VOLUME_POST, ROOM_POST, LINGER_POST)
     # BTC was 4 posts ago — outside the window of 3.
     ok, _ = validate_shortpost(
-        "$SOL: Bitcoin slipped; it stayed near the high.",
+        "$SOL: Bitcoin slipped; it stayed near the high. Dusk "
+        "settled the way dawn arrived, with nothing new to add "
+        "and nothing left to take from the day.",
         "SOL", used=used)
     assert ok
 
@@ -220,7 +241,9 @@ def test_validate_allows_device_reuse_outside_window():
 def test_validate_direct_is_never_a_reuse():
     used = _used(DIRECT_POST)
     ok, _ = validate_shortpost(
-        "$T: A flat tape and a flat price, all session long.",
+        "$T: A flat tape and a flat price, all session long. Dawn "
+        "broke the way dusk ended, with nothing new to add and "
+        "nothing left to take from the day.",
         "T", used=used)
     assert ok
 
@@ -273,7 +296,8 @@ def test_generate_consults_and_records_ledger(monkeypatch, tmp_path):
         monkeypatch,
         ["Forty-four million changed hands, yet the price barely "
          "moved. Sometimes the loudest rooms reveal the least "
-         "about who is actually leaving."])
+         "about who is actually leaving, and nobody at the table "
+         "looked up."])
     result = generate_shortpost(HYPE_TOKEN, "HOT", {},
                                 snapshot_dict=HYPE_SNAPSHOT,
                                 device_store_path=store)
@@ -291,9 +315,10 @@ def test_generate_retries_when_device_reused(monkeypatch, tmp_path):
     seen = _shortpost_stub(monkeypatch, [
         # Attempt 1: BTC-contrast opener — reused, rejected.
         "Bitcoin slipped; it stayed near the day's high.",
-        # Attempt 2: direct.
+        # Attempt 2: direct (padded past the 25-word floor).
         "More traffic than usual, with price still near the "
-        "day's floor.",
+        "day's floor. Night arrived the way daylight left, with "
+        "nothing new to add or take today.",
     ])
     result = generate_shortpost(HYPE_TOKEN, "HOT", {},
                                 snapshot_dict=HYPE_SNAPSHOT,
@@ -301,7 +326,9 @@ def test_generate_retries_when_device_reused(monkeypatch, tmp_path):
     assert result is not None
     assert result["post"] == ("$HYPE: More traffic than usual, "
                               "with price still near the day's "
-                              "floor.")
+                              "floor. Night arrived the way "
+                              "daylight left, with nothing new to "
+                              "add or take today.")
     assert seen["calls"] == 2
     assert [u["device"] for u in recent_devices(store)] == [
         "btc_contrast_open", "direct"]
@@ -320,7 +347,8 @@ def test_retry_note_for_device_reuse_names_the_rewrite(
     bodies = [
         "Bitcoin slipped; it stayed near the day's high.",
         "More traffic than usual, with price still near the "
-        "day's floor.",
+        "day's floor. Night arrived the way daylight left, with "
+        "nothing new to add or take today.",
     ]
 
     def fake(prompt, system_prompt=None, category=None, **kwargs):
@@ -350,8 +378,11 @@ def test_generate_hides_btc_when_device_banned(
     calls = {"n": 0}
     bodies = [
         "More traffic than usual, with price still near the "
-        "day's floor.",
-        "A flat tape and a flat price, all session long.",
+        "day's floor. Night arrived the way daylight left, with "
+        "nothing new to add or take today.",
+        "A flat tape and a flat price, all session long. Dawn "
+        "broke the way dusk ended, with nothing new to add and "
+        "nothing left to take from the day.",
     ]
 
     def fake(prompt, system_prompt=None, category=None, **kwargs):
@@ -391,7 +422,8 @@ def test_retry_note_for_number_failure_names_the_figure(
     bodies = [
         "It rose 15% while the tape stayed flat.",
         "More traffic than usual, with price still near the "
-        "day's floor.",
+        "day's floor. Night arrived the way daylight left, with "
+        "nothing new to add or take today.",
     ]
 
     def fake(prompt, system_prompt=None, category=None, **kwargs):
@@ -425,7 +457,8 @@ def test_retry_note_for_sign_dropped_negative_figure(
         "It fell 7.473% on more than twice its seven-day "
         "average volume.",
         "It fell -7.473% on more than twice its seven-day "
-        "average volume.",
+        "average volume. Evening came the way morning left, "
+        "with nothing new to add and nothing left to take.",
     ]
 
     def fake(prompt, system_prompt=None, category=None, **kwargs):
@@ -446,7 +479,8 @@ def test_retry_note_for_sign_dropped_negative_figure(
     assert "omit the figure" in prompts[1]
     assert result["post"] == (
         "$TREE: It fell -7.473% on more than twice its "
-        "seven-day average volume.")
+        "seven-day average volume. Evening came the way morning "
+        "left, with nothing new to add and nothing left to take.")
 
 
 def test_generate_recovers_on_third_attempt(monkeypatch, tmp_path):
@@ -461,7 +495,8 @@ def test_generate_recovers_on_third_attempt(monkeypatch, tmp_path):
         "Bitcoin slipped; it stayed near the day's high.",
         "It rose 15% while the tape stayed flat.",
         "More traffic than usual, with price still near the "
-        "day's floor.",
+        "day's floor. Night arrived the way daylight left, with "
+        "nothing new to add or take today.",
     ])
     result = generate_shortpost(HYPE_TOKEN, "HOT", {},
                                 snapshot_dict=HYPE_SNAPSHOT,
@@ -490,7 +525,9 @@ SHAPE_B_POST = ("$T: It jumped 17.1% in 24 h, trading near the "
 # check, so the shape check is the only thing that can reject
 # it when the window holds the shape.
 HYPE_SHAPE_B_POST = ("$HYPE: It rose 0.5% while volume ran 1.26 "
-                     "times its weekly average.")
+                     "times its weekly average. The afternoon "
+                     "folded the way it opened, with nothing new "
+                     "to add and nothing left.")
 
 
 def test_is_shape_b_opening():
@@ -555,7 +592,9 @@ def test_validate_shape_check_ignores_non_shape_b_it_opening():
     # even with the shape in the window.
     used = _used(SHAPE_B_POST)
     ok, _ = validate_shortpost(
-        "$T: It sat near the top of its range all session.",
+        "$T: It sat near the top of its range all session. "
+        "Evening came the way morning left, with nothing new to "
+        "add and nothing left to take.",
         "T", used=used)
     assert ok
 
@@ -575,9 +614,10 @@ def test_retry_note_for_shape_reuse_names_the_rewrite(
         # check can reject it.
         "It rose 0.5% while volume ran 1.26 times its weekly "
         "average.",
-        # Attempt 2: direct.
+        # Attempt 2: direct (padded past the 25-word floor).
         "More traffic than usual, with price still near the "
-        "day's floor.",
+        "day's floor. Night arrived the way daylight left, with "
+        "nothing new to add or take today.",
     ]
 
     def fake(prompt, system_prompt=None, category=None, **kwargs):
@@ -597,4 +637,6 @@ def test_retry_note_for_shape_reuse_names_the_rewrite(
     assert "different shape" not in prompts[1]
     assert result["post"] == ("$HYPE: More traffic than usual, "
                               "with price still near the day's "
-                              "floor.")
+                              "floor. Night arrived the way "
+                              "daylight left, with nothing new to "
+                              "add or take today.")

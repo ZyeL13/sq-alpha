@@ -135,6 +135,22 @@ SHORTPOST_BODY_MAX_CHARS = 265
 # rewrites use 0-1; 2 allows one number carrying the story plus
 # one supporting figure. More than that is data repetition.
 SHORTPOST_MAX_NUMBERS = 2
+# Floor (polish, 8 Dec 2026): a note under 25 words has no room
+# for both the fact and the image. Counted on the body (ticker
+# excluded). WARNING: the owner's own example rewrites are 21
+# words each and predate the floor — they fail it as written.
+SHORTPOST_MIN_WORDS = 25
+# The em dash (U+2014) reads as slop — hard-banned from model
+# output (8 Dec 2026). Scope is the em dash ONLY: the hyphen "-"
+# and en dash "–" (U+2013) are not banned. The ban covers the
+# reply, never the prompt text (the DATA heading uses an em dash).
+EM_DASH = "—"
+# Short-post provider order (8 Dec 2026): DeepSeek first
+# (thinking OFF), Luna, then Groq. Articles never see this list
+# — they use llm.generate's default weight rotation, and
+# DeepSeek's config entry stays enabled: False so the rotation
+# never picks it.
+SHORTPOST_PROVIDER_ORDER = ["deepseek", "coarena_luna", "groq"]
 
 # Attempts per short post (1 initial + 2 retries). Raised from 2
 # on 4 Dec 2026: the device ledger made attempt-1 rejection a
@@ -536,6 +552,11 @@ def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
         "- At most 280 characters including the ticker; keep your "
         "reply under 265 characters, one paragraph only, no "
         "headings, labels, explanations, or commentary.\n"
+        "- At least 25 words in your reply. A note shorter than "
+        "that has no room for both the fact and the image — write "
+        "the full observation, do not pad with filler.\n"
+        "- Never use the em dash (—). Use a comma, a period, or "
+        "the word \"and\" instead.\n"
         "- Numbers: zero or one is ideal, two at most, and only "
         "figures from the DATA below. Use a number only when the "
         "image needs it. Never restate the dataset.\n"
@@ -768,6 +789,19 @@ def validate_shortpost(post, symbol, token=None, snapshot=None,
     violation = has_editorial_violation(text)
     if violation:
         return False, f"editorial_violation:{violation}"
+    # Polish gates (8 Dec 2026), last: a draft must be clean on
+    # content first — an invented number or a banned phrase is
+    # the more serious failure and its hint fires first. The em
+    # dash reads as slop, and a note under 25 words has no room
+    # for both the fact and the image. Both are hard rejects with
+    # retry hints. The em-dash ban covers the reply only — the
+    # prompt text is never checked. Word count is on the body
+    # (ticker excluded).
+    if EM_DASH in text:
+        return False, "em_dash"
+    words = body.split()
+    if len(words) < SHORTPOST_MIN_WORDS:
+        return False, f"too_short_words:{len(words)}"
     return True, text
 
 
@@ -789,13 +823,75 @@ def _shortpost_fact_summary(token, snapshot_dict) -> str:
     return "; ".join(parts) or "no snapshot numbers"
 
 
+def _retry_hint(failure_note: str) -> str:
+    """Retry hint for a validation failure, naming the required
+    rewrite explicitly. A reuse failure needs more than "fix ONLY
+    that": revised run 1 showed the model answering a
+    device_reused rejection by inventing a precise number (7/9
+    fails ended number_not_in_snapshot on attempt 2)."""
+    if failure_note.startswith("shape_reused"):
+        # Prompts v3 section 1c: the "It <verb>" opening is
+        # a SHAPE_B reuse — the specific hint replaces the
+        # generic reuse hint for this reason only.
+        return ("Do not open with \"It\". Open with an "
+                "image, a noun, or the fact itself.")
+    if failure_note.startswith("section_label"):
+        # Prompts v3 section 1c: the post fell back to
+        # report structure (thesis / conclusion / analysis /
+        # verdict) — the only report-shaped failure the
+        # validator tracks, so the only one this hint can
+        # fire on. Most report-like text never trips any
+        # validator reason, so this hint fires rarely.
+        return ("Your last attempt read like a market "
+                "report. Rebuild it around one human image; "
+                "keep one fact.")
+    if failure_note.startswith("em_dash"):
+        # Polish (8 Dec 2026): name the banned character so the
+        # model can drop it — and what to use instead.
+        return ("Never use the em dash (—) in your reply. Rewrite "
+                "the sentence with a comma, a period, or the word "
+                "\"and\" instead — and keep the observation intact.")
+    if failure_note.startswith("too_short_words"):
+        # Polish (8 Dec 2026): the note needs the full
+        # observation, not padding.
+        return ("Your note was under 25 words. Write the full "
+                "observation — at least 25 words — with the fact "
+                "and the image both in it; do not pad with filler.")
+    if failure_note.startswith(
+            ("device_reused", "opening_reused",
+             "closing_reused")):
+        return ("Rewrite the post with a different shape "
+                "— a direct observation of this token's "
+                "own data. Use only figures from the "
+                "DATA above; do not invent numbers or "
+                "percentages.")
+    if failure_note.startswith("number_not_in_snapshot"):
+        # Revised run 3: the model repeated the same
+        # invented figure on all 3 attempts (SPK kept
+        # "1.849%") — the code-shaped reason alone does
+        # not tell it WHICH figure is fabricated. Name it
+        # in plain language. Final review (5 Dec 2026,
+        # TREE): the model also drops the minus sign off
+        # a true negative figure (7.473% for -7.473%) —
+        # tell it to preserve the sign or omit the
+        # figure, per the owner's direction.
+        detail = failure_note.split(":", 1)[1]
+        return (f"Drop the figure(s) {detail} — they are "
+                "not in the DATA as written. If a figure "
+                "in the DATA is negative, preserve its "
+                "minus sign or omit the figure entirely. "
+                "Use only figures from the DATA above; do "
+                "not invent numbers or percentages.")
+    return "Fix ONLY that."
+
+
 # ----------------------------------------------------------------
 # Generation (the full production path for one short post).
 # ----------------------------------------------------------------
 
 def generate_shortpost(token, category, scores, snapshot=None,
                        snapshot_dict=None, avoid_openers=None,
-                       device_store_path=None):
+                       device_store_path=None, providers=None):
     """Generate one short post through the full production path.
 
     Returns {"event", "fact", "interpretation", "angle", "post"}
@@ -808,6 +904,10 @@ def generate_shortpost(token, category, scores, snapshot=None,
     never the Notes store) plus add_to_recent (the same
     recent-posts list the similarity guard reads); no
     angle/metaphor/lead store is touched.
+
+    providers (default SHORTPOST_PROVIDER_ORDER): the explicit
+    try-list for this path — DeepSeek first (thinking OFF),
+    then Luna, then Groq. Articles never use this list.
     """
     symbol = token.get("symbol", "?")
     skip_reason = insufficient_insight(token, scores)
@@ -857,49 +957,7 @@ def generate_shortpost(token, category, scores, snapshot=None,
             #   validation, and a bare name mid-body is never
             #   checked — the failure can never be produced, so the
             #   hint could never fire.
-            if failure_note.startswith("shape_reused"):
-                # Prompts v3 section 1c: the "It <verb>" opening is
-                # a SHAPE_B reuse — the specific hint replaces the
-                # generic reuse hint for this reason only.
-                hint = ("Do not open with \"It\". Open with an "
-                        "image, a noun, or the fact itself.")
-            elif failure_note.startswith("section_label"):
-                # Prompts v3 section 1c: the post fell back to
-                # report structure (thesis / conclusion / analysis /
-                # verdict) — the only report-shaped failure the
-                # validator tracks, so the only one this hint can
-                # fire on. Most report-like text never trips any
-                # validator reason, so this hint fires rarely.
-                hint = ("Your last attempt read like a market "
-                        "report. Rebuild it around one human image; "
-                        "keep one fact.")
-            elif failure_note.startswith(
-                    ("device_reused", "opening_reused",
-                     "closing_reused")):
-                hint = ("Rewrite the post with a different shape "
-                        "— a direct observation of this token's "
-                        "own data. Use only figures from the "
-                        "DATA above; do not invent numbers or "
-                        "percentages.")
-            elif failure_note.startswith("number_not_in_snapshot"):
-                # Revised run 3: the model repeated the same
-                # invented figure on all 3 attempts (SPK kept
-                # "1.849%") — the code-shaped reason alone does
-                # not tell it WHICH figure is fabricated. Name it
-                # in plain language. Final review (5 Dec 2026,
-                # TREE): the model also drops the minus sign off
-                # a true negative figure (7.473% for -7.473%) —
-                # tell it to preserve the sign or omit the
-                # figure, per the owner's direction.
-                detail = failure_note.split(":", 1)[1]
-                hint = (f"Drop the figure(s) {detail} — they are "
-                        "not in the DATA as written. If a figure "
-                        "in the DATA is negative, preserve its "
-                        "minus sign or omit the figure entirely. "
-                        "Use only figures from the DATA above; do "
-                        "not invent numbers or percentages.")
-            else:
-                hint = "Fix ONLY that."
+            hint = _retry_hint(failure_note)
             current_prompt = (
                 prompt + "\n\nYour previous reply failed validation: "
                 f"{failure_note}. {hint} Reply with the finished "
@@ -912,7 +970,15 @@ def generate_shortpost(token, category, scores, snapshot=None,
                            # temperature 0.75 (per PATH, not per
                            # provider — Groq short posts also go to
                            # 0.75, up from 0.69).
-                           temperature=0.75)
+                           temperature=0.75,
+                           # Short posts try DeepSeek first (thinking
+                           # OFF — DeepSeek defaults to thinking ON
+                           # high, so OFF must be sent explicitly),
+                           # then Luna, then Groq. Articles never
+                           # see this list.
+                           providers=(providers if providers is not None
+                                      else SHORTPOST_PROVIDER_ORDER),
+                           thinking="disabled")
         if not content or not isinstance(content, str):
             audit_logger.warning(f"GENERATE_FAILED_SHORTPOST|{symbol}|"
                                  f"{category}|no_content")
