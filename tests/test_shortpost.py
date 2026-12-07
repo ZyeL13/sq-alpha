@@ -69,11 +69,18 @@ XYZ_SNAPSHOT = {"change_24h": 5.0, "volume_ratio": 1.0,
 HYPE_REWRITE = (
     "$HYPE: Forty-four million changed hands, yet the price "
     "barely moved. Sometimes the loudest rooms reveal the least "
-    "about who is actually leaving.")
+    "about who is actually leaving, and nobody at the table "
+    "looked up.")
 PYTH_REWRITE = (
     "$PYTH: Another green session, another familiar face at the "
     "summit. But climbing the same mountain twice doesn\u2019t "
-    "mean the storm has passed.")
+    "mean the storm has passed, only to gather again over the "
+    "same ridge.")
+# NOTE (8 Dec 2026): the owner's original rewrites were 21 words
+# each and predate the 25-word floor — they fail it as written
+# (see test_owner_original_rewrites_fail_word_floor). The
+# fixtures above carry the minimal in-voice extension so the
+# suite's contract — owner-style posts pass — still holds.
 
 
 def _ok(post, symbol, token, snapshot):
@@ -97,21 +104,30 @@ def test_owner_pyth_rewrite_passes():
 def test_snapshot_numbers_pass():
     # Every citable figure from the snapshot, in all three
     # classes ($, %, x) plus a bare range position — two
-    # numbers per post (the cap).
-    post = "$HYPE: $67.97 after a 0.5% day, and the room went quiet."
+    # numbers per post (the cap). Bodies are padded past the
+    # 25-word floor (8 Dec 2026) with number-free words.
+    post = ("$HYPE: $67.97 after a 0.5% day, and the room went "
+            "quiet while the tape kept printing the same patient "
+            "numbers all afternoon long without anyone raising "
+            "their voice once.")
     ok, text = _ok(post, "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
     assert ok, text
     post = ("$HYPE: 1.26x the usual volume, sitting at 0.22 of "
-            "its range.")
+            "its range while the room stayed quiet and the tape "
+            "kept printing the same patient numbers all afternoon "
+            "long.")
     ok, text = _ok(post, "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
     assert ok, text
 
 
 def test_time_window_numbers_do_not_count():
     # "24-hour" is a window, not a statistic: it neither counts
-    # toward the 2-number cap nor needs a snapshot match.
+    # toward the 2-number cap nor needs a snapshot match. Body
+    # padded past the 25-word floor (8 Dec 2026).
     post = ("$HYPE: The 24-hour range told one story and the "
-            "volume told another, and neither one finished it.")
+            "volume told another, and neither one finished it "
+            "while the tape kept printing the same patient "
+            "numbers all afternoon long.")
     ok, text = _ok(post, "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
     assert ok, text
 
@@ -253,7 +269,10 @@ def test_leading_conjunction_rejected():
 
 def test_and_mid_sentence_passes():
     ok, text = _ok("$HYPE: The room went quiet and nobody "
-                   "noticed.", "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
+                   "noticed while the tape kept printing the same "
+                   "patient numbers all afternoon long without "
+                   "anyone raising their voice once.",
+                   "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
     assert ok, text
 
 
@@ -261,6 +280,93 @@ def test_empty_rejected():
     ok, reason = _ok("   ", "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
     assert not ok
     assert reason == "empty"
+
+
+# --------------------------------------------------- validator: polish (8 Dec 2026)
+def test_too_short_words_rejected():
+    # 24 words — one under the floor.
+    ok, reason = _ok(
+        "$HYPE: Forty-four million changed hands, yet the price "
+        "barely moved. Sometimes the loudest rooms reveal the least "
+        "about who is actually leaving, and nobody looked.",
+        "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
+    assert not ok
+    assert reason == "too_short_words:24"
+
+
+def test_25_words_passes():
+    ok, text = _ok(
+        "$HYPE: Forty-four million changed hands, yet the price "
+        "barely moved. Sometimes the loudest rooms reveal the least "
+        "about who is actually leaving, and nobody looked up.",
+        "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
+    assert ok, text
+
+
+def test_owner_original_rewrites_fail_word_floor():
+    # The owner's original rewrites are 21 words each and predate
+    # the floor — they fail it as written. Pinned, not hidden:
+    # if the floor is ever dropped, these must pass again.
+    original_hype = (
+        "$HYPE: Forty-four million changed hands, yet the price "
+        "barely moved. Sometimes the loudest rooms reveal the least "
+        "about who is actually leaving.")
+    ok, reason = _ok(original_hype, "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
+    assert not ok
+    assert reason == "too_short_words:21"
+    original_pyth = (
+        "$PYTH: Another green session, another familiar face at the "
+        "summit. But climbing the same mountain twice doesn\u2019t "
+        "mean the storm has passed.")
+    ok, reason = _ok(original_pyth, "PYTH", PYTH_TOKEN, PYTH_SNAPSHOT)
+    assert not ok
+    assert reason == "too_short_words:21"
+
+
+def test_em_dash_rejected():
+    ok, reason = _ok(
+        "$HYPE: Forty-four million changed hands, yet the price "
+        "barely moved. Sometimes the loudest rooms reveal the least "
+        "about who is actually leaving \u2014 and nobody looked up.",
+        "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
+    assert not ok
+    assert reason == "em_dash"
+
+
+def test_en_dash_and_hyphen_not_banned():
+    # Scope is the em dash (U+2014) ONLY.
+    ok, text = _ok(
+        "$HYPE: Forty-four million changed hands, yet the price "
+        "barely moved. Sometimes the loudest rooms reveal the least "
+        "about who is actually leaving \u2013 and nobody looked up.",
+        "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
+    assert ok, text
+    ok, text = _ok(
+        "$HYPE: Forty-four million changed hands, yet the price "
+        "barely moved. Sometimes the loudest rooms reveal the least "
+        "about who is actually leaving, and nobody well-known "
+        "looked up.",
+        "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
+    assert ok, text
+
+
+def test_prompt_teaches_word_floor_and_no_em_dash():
+    prompt = build_shortpost_prompt(HYPE_TOKEN, HYPE_SNAPSHOT)
+    assert "25 words" in prompt
+    assert "em dash" in prompt
+
+
+def test_retry_hints_for_polish_reasons():
+    from generators.shortpost import _retry_hint
+
+    hint = _retry_hint("em_dash")
+    assert "em dash" in hint and "comma" in hint
+    hint = _retry_hint("too_short_words:21")
+    assert "25 words" in hint
+    # The extraction refactor must not change existing hints.
+    assert _retry_hint("shape_reused:it_word_number").startswith(
+        "Do not open with \"It\"")
+    assert "1.849%" in _retry_hint("number_not_in_snapshot:1.849%")
 
 
 # --------------------------------------------------- prompt
@@ -359,7 +465,8 @@ def test_generate_shortpost_returns_shortpost_shape(monkeypatch):
         monkeypatch,
         ["Forty-four million changed hands, yet the price barely "
          "moved. Sometimes the loudest rooms reveal the least "
-         "about who is actually leaving."])
+         "about who is actually leaving, and nobody at the table "
+         "looked up."])
     result = generate_shortpost(HYPE_TOKEN, "HOT", {},
                                 snapshot_dict=HYPE_SNAPSHOT)
     assert result is not None
@@ -380,14 +487,20 @@ def test_generate_shortpost_retries_once_on_validation_failure(
         "the tape and the crowd and the noise and the day and "
         "the week and the month and the year and the whole story "
         "of the market and everything else that happened.",
-        # Attempt 2: clean.
-        "The room went quiet while the tape kept talking.",
+        # Attempt 2: clean (28 words — clears the floor).
+        "Forty-four million changed hands, yet the price barely "
+        "moved. Sometimes the loudest rooms reveal the least "
+        "about who is actually leaving, and nobody at the table "
+        "looked up.",
     ])
     result = generate_shortpost(HYPE_TOKEN, "HOT", {},
                                 snapshot_dict=HYPE_SNAPSHOT)
     assert result is not None
-    assert result["post"] == ("$HYPE: The room went quiet while "
-                              "the tape kept talking.")
+    assert result["post"] == (
+        "$HYPE: Forty-four million changed hands, yet the price "
+        "barely moved. Sometimes the loudest rooms reveal the least "
+        "about who is actually leaving, and nobody at the table "
+        "looked up.")
     assert seen["calls"] == 2
 
 
@@ -409,7 +522,10 @@ def test_generate_post_routes_to_shortpost_by_default(monkeypatch):
     path on (default), the same call generates a short post."""
     seen = _shortpost_stub(
         monkeypatch,
-        ["The room went quiet while the tape kept talking."])
+        ["Forty-four million changed hands, yet the price barely "
+         "moved. Sometimes the loudest rooms reveal the least "
+         "about who is actually leaving, and nobody at the table "
+         "looked up."])
     monkeypatch.setattr(pg, "NOTES_ENABLED", True)
     monkeypatch.setattr(pg, "SHORTPOST_ENABLED", True)
     result = generate_post(HYPE_TOKEN, "HOT", {}, mode=None,

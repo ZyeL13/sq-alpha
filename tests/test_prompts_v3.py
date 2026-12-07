@@ -28,7 +28,8 @@ HYPE_SNAPSHOT = {"price": 67.97, "change_24h": 0.5,
                  "high": 72.21, "low": 66.85, "range_position": 0.22,
                  "btc_change": 0.4}
 GOOD_BODY = ("More traffic than usual, with price still near the "
-             "day's floor.")
+             "day's floor. Night arrived the way daylight left, "
+             "with nothing new to add or take today.")
 
 # PYR fixtures (same as tests/test_article_redesign.py).
 PYR_TOKEN = {
@@ -236,7 +237,9 @@ def test_moral_post_passes_validation():
     from generators.shortpost import validate_shortpost
 
     ok, _ = validate_shortpost(
-        "$HYPE: Patience wins, which means the quiet ones endure.",
+        "$HYPE: Patience wins, which means the quiet ones endure. "
+        "The hours passed the way they began, with nothing new to "
+        "add and nothing left to take.",
         "HYPE", HYPE_TOKEN, None, HYPE_SNAPSHOT)
     assert ok
 
@@ -251,7 +254,9 @@ def test_bare_name_passes_validation():
     from generators.shortpost import validate_shortpost
 
     ok, _ = validate_shortpost(
-        "$HYPE: Ethereum waited while others left.",
+        "$HYPE: Ethereum waited while others left. The hours "
+        "passed the way they began, with nothing new to add and "
+        "nothing left to take from the day that gave it.",
         "HYPE", HYPE_TOKEN, None, HYPE_SNAPSHOT)
     assert ok
 
