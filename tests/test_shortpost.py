@@ -267,16 +267,21 @@ def test_empty_rejected():
 def test_prompt_teaches_method_and_keeps_owner_examples_out():
     prompt = build_shortpost_prompt(HYPE_TOKEN, HYPE_SNAPSHOT,
                                     category="HOT")
-    # The A–E method is in the prompt (v2, 4 Dec 2026): the angle
-    # is discovered from the data, the shape follows the fact,
-    # metaphor is one option — not the default.
+    # The A-E method is in the prompt (v3, 7 Dec 2026 — The
+    # Unwritten Notes): one human image, fused with the fact so
+    # the data IS the metaphor; the meaning stays unwritten.
     assert "most specific checkable fact" in prompt
-    assert "tension in it" in prompt
-    assert "Choose the SHAPE the fact supports" in prompt
-    assert "A metaphor is one option, not the default" in prompt
+    assert "which human situation this behavior resembles" in prompt
+    assert "Pick one image" in prompt
+    assert "the data IS the metaphor" in prompt
+    assert "Never explain the meaning" in prompt
+    assert "Do not state the moral" in prompt
+    assert 'Do not open with "It <verb>"' in prompt
+    assert "Write one Unwritten Note" in prompt
+    assert "Output only the finished note" in prompt
     assert "Pick ONE narrative device" not in prompt
-    # Bitcoin only when the divergence IS the observation.
-    assert "divergence from Bitcoin IS the observation" in prompt
+    # Bitcoin only when the divergence IS the note.
+    assert "divergence from Bitcoin IS the note" in prompt
     assert "Never open with a Bitcoin comparison by default" in prompt
     # The last batch's habits are named so the model avoids them.
     assert "room going quiet" in prompt
@@ -300,13 +305,13 @@ def test_prompt_teaches_method_and_keeps_owner_examples_out():
 
 def test_prompt_hides_btc_when_device_banned():
     # Default: the BTC figures are in the DATA and the rule is
-    # "mention it only when the divergence IS the observation".
+    # "mention it only when the divergence IS the note".
     snap = {**HYPE_SNAPSHOT, "btc_relative": 0.7}
     prompt = build_shortpost_prompt(HYPE_TOKEN, snap,
                                     category="HOT")
     assert "BTC 24h change" in prompt
     assert "BTC-relative (points)" in prompt
-    assert "divergence from Bitcoin IS the observation" in prompt
+    assert "divergence from Bitcoin IS the note" in prompt
     # hide_btc: both BTC lines are gone and the rule says so —
     # the model is not offered the comparison as a lead (the
     # revised-run-2 failure loop: banned BTC opener <-> invented
@@ -316,12 +321,11 @@ def test_prompt_hides_btc_when_device_banned():
     assert "BTC 24h change" not in prompt
     assert "BTC-relative (points)" not in prompt
     assert "do not mention Bitcoin" in prompt
-    assert "divergence from Bitcoin IS the observation" not in prompt
+    assert "divergence from Bitcoin IS the note" not in prompt
     # The rest of the prompt survives the hiding.
-    assert "Write one short market observation" in prompt
+    assert "Write one Unwritten Note" in prompt
     assert "DATA" in prompt
-    assert "Output only the finished post" in prompt
-
+    assert "Output only the finished note" in prompt
 
 def test_prompt_carries_avoid_openers():
     prompt = build_shortpost_prompt(

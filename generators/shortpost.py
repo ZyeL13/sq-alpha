@@ -342,14 +342,16 @@ def record_device_use(post: str, symbol: str, path=None) -> None:
 
 # System prompt for this path ONLY (see module docstring: the
 # shared REBATE_SYSTEM_CORE frames the writer as an analyst).
+# Prompts v3 (7 Dec 2026): The Unwritten Notes — the note leaves
+# one fact on the table and its meaning unwritten.
 SHORTPOST_SYSTEM_PROMPT = (
-    "You are Zyel, an observer documenting unusual behavior in "
-    "the crypto market. You write short observations, not market "
-    "reports. Prefer a precise observation over decorative "
-    "language. Never give buy or sell advice, never make profit "
-    "claims, never promote anything, never present a post as "
-    "financial advice. Use only the DATA given. Never invent "
-    "metrics, levels, catalysts, or sentiment."
+    "You are Zyel, the author of The Unwritten Notes: short, "
+    "cryptic, philosophical notes about crypto tokens. You do not "
+    "report the market. You leave one fact on the table and let "
+    "its meaning stay unwritten. Never give buy or sell advice, "
+    "never make profit claims, never promote anything, never "
+    "present a post as financial advice. Use only the DATA given. "
+    "Never invent metrics, levels, catalysts, or sentiment."
 )
 
 # Explicit price predictions / directional recommendations.
@@ -470,22 +472,27 @@ def _prompt_facts(token, snapshot_dict, hide_btc=False) -> list:
 def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
                            category=None, used_devices=None,
                            hide_btc=False) -> str:
-    """The dedicated short-post prompt (v2, 4 Dec 2026): identity
-    + the A–E working method + hard rules + data. One call only.
-    The owner's two example rewrites are NOT included — they
-    establish direction, never templates; putting them in the
-    prompt would invite the model to copy their wording and
-    metaphors.
+    """The dedicated short-post prompt (v3, 7 Dec 2026 — The
+    Unwritten Notes): identity + the A-E working method + hard
+    rules + data. One call only. No example outputs in the prompt
+    (spec section 3 — examples would become templates); the owner's
+    two example rewrites stay out, as in v2.
 
-    v2 vs v1: the angle is DISCOVERED from the data, not picked
-    from a fixed device list. Storytelling is not synonymous
-    with metaphor — a strong post can be direct, skeptical,
-    ironic, analytical, or narrative, whichever shape the fact
-    supports. Bitcoin is mentioned only when the divergence IS
-    the observation, never as the default opening. The observed
-    habits of the last batch are named so the model can avoid
-    them; the device ledger (used_devices, code-fed) enforces
-    the streak break."""
+    v3 vs v2: the fact is the scaffolding and the meaning stays
+    unwritten — step B picks ONE human image (waiting, loyalty,
+    debt, inheritance, a promise kept while everyone leaves),
+    step C fuses fact and image so the data IS the metaphor,
+    step D cuts any clause that states the moral. (Iter1, 7 Dec
+    2026: the two concrete example images "a guest who stays"
+    and "a door left open" were removed from step B — they had
+    become the model's default image in 16/19 v3 notes; no
+    replacement examples were added, the model must derive the
+    image from the fact.) The token must be identifiable from
+    its nature (what it is, what it tracks, how it is built or
+    behaves), never from its name. The DATA facts builder, the
+    device-ledger append block and the avoid-openers block are
+    unchanged; the {btc_rule_if_banned} placeholder maps to the
+    existing hide_btc branch (the btc_rule variable)."""
     symbol = (token or {}).get("symbol", "?")
     facts = "\n".join(_prompt_facts(token, snapshot_dict,
                                     hide_btc=hide_btc))
@@ -498,78 +505,76 @@ def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
     else:
         btc_rule = (
             "- Bitcoin: mention it only when the token's "
-            "divergence from Bitcoin IS the observation. Never "
+            "divergence from Bitcoin IS the note. Never "
             "open with a Bitcoin comparison by default.\n")
     prompt = (
-        "Write one short market observation as Zyel — an observer "
-        "documenting unusual behavior, not an analyst explaining "
-        "it. One precise, memorable line about what actually "
-        "happened. Direct when the fact is direct; dry or ironic "
-        "when the fact invites it; metaphorical only when the "
-        "image earns its place. Prefer a precise observation over "
-        "decorative language. Intelligent without trying to sound "
-        "intelligent.\n\n"
+        "Write one Unwritten Note as Zyel. One line, two at most. "
+        "The market fact is the scaffolding; the meaning is left "
+        "unwritten. The reader must be able to tell WHICH token "
+        "this is from its nature (what it is, what it tracks, how "
+        "it is built or behaves), never from its name, yet must "
+        "have to think to understand what the note means. Never "
+        "explain the meaning.\n\n"
+        "The finished post is read as \"$TICKER: <your reply>\", so "
+        "your reply begins right after the colon.\n\n"
         "Work in this order, in your head, before writing:\n"
-        "A. Find the single most specific checkable fact — the "
-        "one a reader could not guess from the category alone.\n"
-        "B. Is there tension in it, or is the fact itself the "
-        "story?\n"
-        "C. Choose the SHAPE the fact supports — a direct "
-        "statement, dry irony, a skeptical note, a contrast, "
-        "pattern recognition, or a metaphor. A metaphor is one "
-        "option, not the default; use it only when it says "
-        "something the plain fact cannot.\n"
-        "D. Write the observation as one compact standalone "
-        "piece.\n"
-        "E. Delete every sentence that merely explains what the "
-        "reader can already infer. Do not compress an article "
-        "sentence by sentence — rebuild the observation as a "
-        "story.\n\n"
+        "A. Find the single most specific checkable fact in the "
+        "DATA, the one that belongs to THIS token and not to its "
+        "category.\n"
+        "B. Ask which human situation this behavior resembles "
+        "(waiting, loyalty, debt, inheritance, a promise kept "
+        "while everyone leaves). Pick one image. Its meaning "
+        "stays unsaid.\n"
+        "C. Fuse the fact and the image into one sentence so the "
+        "data IS the metaphor, not decoration placed on top of "
+        "it.\n"
+        "D. Cut any clause that states the moral. End on the image "
+        "or the fact, never on the lesson.\n"
+        "E. Test it: a stranger should get a mood; a reader who "
+        "checks the chart should get the meaning.\n\n"
         "HARD RULES (the post is rejected if any fails):\n"
         "- At most 280 characters including the ticker; keep your "
         "reply under 265 characters, one paragraph only, no "
         "headings, labels, explanations, or commentary.\n"
-        "- A number only when it materially strengthens the "
-        "narrative — at most 2 numbers in the whole post, and "
-        "only figures from the DATA below. Never restate the "
-        "whole dataset.\n"
+        "- Numbers: zero or one is ideal, two at most, and only "
+        "figures from the DATA below. Use a number only when the "
+        "image needs it. Never restate the dataset.\n"
         "- Never invent market events, motives, participants, or "
         "causal explanations. Never predict a direction or give "
         "a recommendation. Never write a generic disclaimer.\n"
         "- Never use the token's name or symbol anywhere in your "
-        "reply — start with the observation itself, and say 'it' "
-        "if you need to refer to the token; the ticker is added "
-        "in front by the publisher. (If you open with the "
-        "token's name, the publisher strips it and the sentence "
-        "breaks — the 3 Dec re-test caught '$ETH: and BTC are "
-        "both lower...' from exactly that.)\n"
+        "reply. Identify it by its nature only, using what is "
+        "common knowledge for its category. Never claim events, "
+        "partnerships, or news that are not in the DATA.\n"
+        "- Do not open with \"It <verb>\". Open with an image, a "
+        "noun, a condition, or the fact itself.\n"
+        "- Do not state the moral. No \"which means\", \"proving\", "
+        "\"because\", \"so\", \"teaches\", \"reminds us\", \"proves "
+        "that\".\n"
         "- The range position and range width describe shape "
         "('near the low', 'a wide range'), not amounts — do not "
         "cite them as figures.\n"
         + btc_rule +
-        "- The last batch fell into habits — do not repeat them: "
-        "opening with 'Bitcoin slipped...' / 'while BTC...'; "
-        "describing volume as a room going quiet, a pulse, a "
-        "rhythm, a breath; 'lingered' as the default verb; "
-        "'Volume ran...' as the default opening. If your draft "
-        "could describe any token in the same category, it is "
-        "not specific enough — rewrite it around the one fact "
-        "that belongs to THIS token.\n"
-        "- Do not open or close like a market report ('The token "
-        "is at $X on $Y volume...', 'follow-through would change "
-        "that read', 'time will tell', 'the market is watching'). "
-        "Do not use the same opening or closing structure as "
-        "your recent posts. A batch of posts that all open with "
-        "a comparison, or all close with a quiet image, is a "
-        "template, not a voice.\n\n"
+        "- Do not write like a report ('The token is at $X on $Y "
+        "volume...', 'follow-through would change that read', "
+        "'time will tell', 'the market is watching'). Do not "
+        "repeat the structure of your recent notes.\n"
+        "- Do not be edgy-for-edge's sake or philosophical in the "
+        "abstract. The note must be anchored in a real fact from "
+        "the DATA, and the wisdom stays implied.\n"
+        "- Habits from earlier batches, do not repeat: opening "
+        "with 'Bitcoin slipped...' / 'while BTC...'; volume "
+        "described as a room going quiet, a pulse, a rhythm, a "
+        "breath; 'lingered' as the default verb; 'Volume ran...' "
+        "as the default opening.\n\n"
         f"DATA — verified current market conditions for "
         f"${symbol}{cat}:\n{facts}\n\n"
         "Do not include the ticker in your reply; it is added in "
         "front by the publisher. Keep your reply under "
         f"{SHORTPOST_BODY_MAX_CHARS} characters so the finished "
-        f"post stays within {SHORTPOST_MAX_CHARS} characters "
+        "post stays within {SHORTPOST_MAX_CHARS} characters "
         "including the ticker.\n\n"
-        "Output only the finished post."
+        "Output only the finished note."
     )
     if used_devices:
         recent = [u for u in used_devices[-DEVICE_LEDGER_WINDOW:]
@@ -840,9 +845,37 @@ def generate_shortpost(token, category, scores, snapshot=None,
             # device_reused rejection by inventing a precise
             # number (7/9 fails ended number_not_in_snapshot on
             # attempt 2). Name the required rewrite explicitly.
-            if failure_note.startswith(
+            # Prompts v3 section 1c — two spec hints stay UNWIRED
+            # on purpose: no validator reason exists for them, and
+            # the spec says everything the validator tracks stays
+            # unchanged, so no new gate may be invented:
+            # - "too explicit / states the moral": validate_shortpost
+            #   has no moral check (the banned moral words live only
+            #   in the prompt, not in any phrase list).
+            # - "token name/symbol leaked": insert_ticker strips
+            #   every $cashtag and any leading bare ticker before
+            #   validation, and a bare name mid-body is never
+            #   checked — the failure can never be produced, so the
+            #   hint could never fire.
+            if failure_note.startswith("shape_reused"):
+                # Prompts v3 section 1c: the "It <verb>" opening is
+                # a SHAPE_B reuse — the specific hint replaces the
+                # generic reuse hint for this reason only.
+                hint = ("Do not open with \"It\". Open with an "
+                        "image, a noun, or the fact itself.")
+            elif failure_note.startswith("section_label"):
+                # Prompts v3 section 1c: the post fell back to
+                # report structure (thesis / conclusion / analysis /
+                # verdict) — the only report-shaped failure the
+                # validator tracks, so the only one this hint can
+                # fire on. Most report-like text never trips any
+                # validator reason, so this hint fires rarely.
+                hint = ("Your last attempt read like a market "
+                        "report. Rebuild it around one human image; "
+                        "keep one fact.")
+            elif failure_note.startswith(
                     ("device_reused", "opening_reused",
-                     "closing_reused", "shape_reused")):
+                     "closing_reused")):
                 hint = ("Rewrite the post with a different shape "
                         "— a direct observation of this token's "
                         "own data. Use only figures from the "
@@ -874,7 +907,12 @@ def generate_shortpost(token, category, scores, snapshot=None,
         content = generate(current_prompt,
                            system_prompt=SHORTPOST_SYSTEM_PROMPT,
                            category=category, output_format="json",
-                           max_tokens=SHORTFORM_LONG_FORMAT_MAX_TOKENS)
+                           max_tokens=SHORTFORM_LONG_FORMAT_MAX_TOKENS,
+                           # Prompts v3 section 3: short posts run at
+                           # temperature 0.75 (per PATH, not per
+                           # provider — Groq short posts also go to
+                           # 0.75, up from 0.69).
+                           temperature=0.75)
         if not content or not isinstance(content, str):
             audit_logger.warning(f"GENERATE_FAILED_SHORTPOST|{symbol}|"
                                  f"{category}|no_content")

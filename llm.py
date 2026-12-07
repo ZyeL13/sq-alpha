@@ -165,12 +165,19 @@ def _record_request(provider_name: str):
 def _call_provider(provider: str, user_prompt: str, system_prompt: str,
                    max_retries: int, backoff: int,
                    max_tokens: int | None = None,
-                   output_format: str | None = None) -> tuple[str | None, str | None]:
+                   output_format: str | None = None,
+                   temperature: float | None = None) -> tuple[str | None, str | None]:
     """
     Call a specific provider.
     Returns (content, error_message)
     max_tokens overrides the provider's configured budget when given
     (V3 long-form only — short posts always use the configured value).
+    temperature overrides the provider's configured temperature when
+    given (prompts v3, 7 Dec 2026 — per-PATH setting: short posts
+    0.75, long-form 0.6 — NOT per provider, so a Groq short post
+    also runs at 0.75 and a Groq article at 0.6); None keeps the
+    configured value. Appended after output_format so existing
+    positional callers keep working.
     output_format="json" skips the <post>-tag extraction and returns
     the raw stripped content (step 1 short-form JSON path); the
     default (None) keeps the tag extraction — the reasoning-leak guard
@@ -218,7 +225,7 @@ def _call_provider(provider: str, user_prompt: str, system_prompt: str,
             {"role": "user", "content": user_prompt}
         ],
         "max_tokens": max_tokens if max_tokens is not None else cfg["max_tokens"],
-        "temperature": cfg["temperature"],
+        "temperature": temperature if temperature is not None else cfg["temperature"],
         "top_p": cfg["top_p"],
     }
     # Provider-specific extras, only when configured — e.g. Groq's
@@ -392,13 +399,19 @@ def generate(user_prompt: str,
              backoff: int = 10,
              use_cache: bool = True,
              max_tokens: int | None = None,
-             output_format: str | None = None) -> str | None:
+             output_format: str | None = None,
+             temperature: float | None = None) -> str | None:
     """
     Generate content with priority fallback.
     Higher weight = higher priority (tried first).
     Falls back to next provider if current fails.
     max_tokens overrides every provider's configured budget for this
     call only (V3 long-form); None keeps the configured values.
+    temperature overrides every provider's configured temperature
+    for this call only (prompts v3 — per PATH, not per provider);
+    None keeps the configured values. The cache key uses the
+    EFFECTIVE temperature, so a response generated at the override
+    never collides with one generated at the provider default.
     output_format="json" is passed through to _call_provider (skips
     the <post>-tag extraction); None keeps the default tag path.
     """
@@ -412,6 +425,8 @@ def generate(user_prompt: str,
         call_kwargs["max_tokens"] = max_tokens
     if output_format is not None:
         call_kwargs["output_format"] = output_format
+    if temperature is not None:
+        call_kwargs["temperature"] = temperature
 
     # Check cache first
     if use_cache and provider is None:
@@ -428,7 +443,9 @@ def generate(user_prompt: str,
         content, error = _call_provider(provider, user_prompt, system_prompt, max_retries, backoff,
                                         **call_kwargs)
         if content and use_cache:
-            cache_set(user_prompt, system_prompt, cfg["model"], cfg["temperature"], content)
+            eff_temp = (temperature if temperature is not None
+                        else cfg["temperature"])
+            cache_set(user_prompt, system_prompt, cfg["model"], eff_temp, content)
         return content
 
     # Priority fallback: category-preferred provider first (if enabled),
@@ -452,7 +469,9 @@ def generate(user_prompt: str,
             # Save to cache with provider-specific key
             if use_cache:
                 cfg = LLM_PROVIDERS.get(prov)
-                cache_set(user_prompt, system_prompt, cfg["model"], cfg["temperature"], content)
+                eff_temp = (temperature if temperature is not None
+                            else cfg["temperature"])
+                cache_set(user_prompt, system_prompt, cfg["model"], eff_temp, content)
             return content
         
         print(f"  ⚠️ {prov} failed: {error}")
