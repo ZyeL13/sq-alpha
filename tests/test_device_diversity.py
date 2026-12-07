@@ -562,10 +562,11 @@ def test_validate_shape_check_ignores_non_shape_b_it_opening():
 
 def test_retry_note_for_shape_reuse_names_the_rewrite(
         monkeypatch, tmp_path):
-    """A shape_reused rejection must route to the existing
-    'different shape' retry hint, the same hint the device /
-    opening / closing reuses get — the model is told to rewrite
-    with a different shape, not just to fix a figure."""
+    """Prompts v3 section 1c: a shape_reused rejection routes to
+    the specific "It" hint — the model is told not to open with
+    "It" and to open with an image, a noun, or the fact itself —
+    instead of the generic 'different shape' reuse hint the other
+    reuse failures (device / opening / closing) still get."""
     store = str(tmp_path / "devices.json")
     record_device_use(SHAPE_B_POST, "T", store)
     prompts = []
@@ -592,8 +593,8 @@ def test_retry_note_for_shape_reuse_names_the_rewrite(
     assert result is not None
     assert len(prompts) == 2
     assert "shape_reused:it_word_number" in prompts[1]
-    assert "different shape" in prompts[1]
-    assert "do not invent numbers" in prompts[1]
+    assert 'Do not open with "It"' in prompts[1]
+    assert "different shape" not in prompts[1]
     assert result["post"] == ("$HYPE: More traffic than usual, "
                               "with price still near the day's "
                               "floor.")

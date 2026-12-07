@@ -126,18 +126,28 @@ def get_current_session() -> str:
 
 # Base delays in seconds. Posts are chained off the last scheduled post
 # (orchestrator: scheduled_time = last_time + get_post_delay()), so this
-# is also the minimum gap between consecutive posts: 51-69 minutes.
-# 10 posts/day x ~60 min gaps ≈ 10 h of posting (owner decision 2 Dec 2026).
+# is also the minimum gap between consecutive posts: 15-20 minutes.
+# Gap 15 menit atas instruksi zyel 7 Des 2026 (dulu 50-70 menit): gate
+# yang jadi throttle sebenarnya (validator, abstensi pool JIT di bawah
+# skor 50, quota gate) - kemarin sempat sampai sore tidak ada post sama
+# sekali karena gate yang nahan, bukan gap. Kualitas dijaga gate, bukan
+# gap. Ceiling teoritis dari gap saja: 24 jam / 15-20 menit = 72-96
+# post/hari; angka sebenarnya ditentukan gate. DAILY_POST_LIMIT tetap
+# setelan .env VPS saat deploy, bukan di kode.
+# NOTE: base HARUS di tengah range baru (1050): base 3600 x jitter
+# 0.85-1.15 = 3060-4140, semuanya di atas MAX 1200, jadi clamp akan
+# mengunci delay ke tepat 1200 detik dan randomisasi mati. Dengan base
+# 1050, delay acak 900-1200 seperti bentuk lama 50-70 menit.
 SESSION_BASE_DELAYS = {
-    "asia": 3600,     # 60 menit
-    "europe": 3600,   # 60 menit
-    "overlap": 3600,  # 60 menit
-    "us_late": 3600,  # 60 menit
-    "night": 3600,    # 60 menit
+    "asia": 1050,     # 17.5 menit
+    "europe": 1050,   # 17.5 menit
+    "overlap": 1050,  # 17.5 menit
+    "us_late": 1050,  # 17.5 menit
+    "night": 1050,    # 17.5 menit
 }
 
-MIN_POST_GAP_SECONDS = 3000  # 50 menit — jangan di bawah ini (anti-spam)
-MAX_POST_GAP_SECONDS = 4200  # 70 menit
+MIN_POST_GAP_SECONDS = 900  # 15 menit - kualitas dijaga gate (validator, abstensi pool JIT, quota gate), bukan gap (zyel, 7 Des 2026)
+MAX_POST_GAP_SECONDS = 1200  # 20 menit
 
 def get_post_delay() -> int:
     """Get randomized delay based on current session"""

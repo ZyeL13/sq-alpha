@@ -645,8 +645,8 @@ def build_longform_prompt(token: Dict[str, Any], category: str,
             "metaphor.")
     else:
         metaphor_line = (
-            "- No metaphor is assigned to this arc: write plainly, "
-            "without a guiding image.")
+            "- No metaphor is assigned to this arc: build the story "
+            "from sequence and contrast, with no guiding image.")
     stance = pack["stance"]
     chg = token.get("price_change_percent", 0) or 0
     verb = verb_for_change(chg)
@@ -661,7 +661,7 @@ def build_longform_prompt(token: Dict[str, Any], category: str,
 
     prompt = f"""You are writing a long-form market analysis article for Binance Square.
 
-GOAL: Explain what is happening with ${symbol} and what would prove the read wrong.
+GOAL: Chronicle what ${symbol} did, in order, in literary prose, and make clear what would prove the read wrong. Meaning is built by how facts relate: a fact placed beside another says more than either alone. Never explain what the sequence already shows.
 
 NORTH STAR ({CHRONICLES_NAME}): every movement leaves a record, and not every record reveals its meaning.
 
@@ -683,6 +683,13 @@ PRINCIPLES (each applies once):
 - Separate fact, interpretation, speculation: a fact is a RESEARCH PACK number; an interpretation is a read labeled by its reasons; speculation names the unknown and the specific datum that would resolve it, and belongs only in Hidden Context.
 - State a conclusion when the data supports it: the article argues the stance above — but the conclusion itself lives ONLY in THE UNWRITTEN, never inside the opening, the development, the hidden context, or the conflict.
 - Missing data is named specifically, from the MISSING list in the research pack — never "limited data" in the abstract.
+
+CHRONICLE CRAFT (how meaning is built without announcing it):
+- Relation over report: let two facts stand side by side (a move against its volume, a dip against its recovery, the token against Bitcoin) and let the gap speak.
+- Sequence is the plot: what happened first, what changed, where it ended. A session is a day with a beginning and an end, not a table.
+- Concrete over abstract: one human, physical image per part at most (a door, a queue, a ledger, a tide), and only if it comes from the arc. Never decorate.
+- Dry wit sparingly. One wry line per article is enough.
+- Restraint: the unwritten part of the story is what the reader finishes themselves.
 
 DATA ROLES — numbers enter the narrative by role, not by inventory:
 - opening fact: the one number that earns attention (usually the anomaly itself);
@@ -827,10 +834,11 @@ _FIELD_REPAIR_INSTRUCTIONS = {
         "quote it verbatim."),
     "opening": (
         "Write a replacement opening in the same literary voice — "
-        "open on the scene, never a price, percentage or volume "
-        "summary, and never open with the cashtag followed by a move "
-        "and a figure. Keep it about the same length as the original "
-        "opening (at least 30 words)."),
+        "open on a scene or a tension drawn from the verified event, "
+        "never a price, percentage or volume summary, and never open "
+        "with the cashtag followed by a move and a figure. Keep it "
+        "about the same length as the original opening (at least 30 "
+        "words)."),
     "unwritten": (
         "Write a replacement close of 50-80 words that returns to "
         "the tension the opening raised, ends with a period, and "
@@ -1438,7 +1446,13 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
                            category=category, output_format="json",
                            max_tokens=(LONGFORM_REPAIR_MAX_TOKENS
                                        if is_repair
-                                       else LONGFORM_MAX_TOKENS))
+                                       else LONGFORM_MAX_TOKENS),
+                           # Prompts v3 section 3: long-form runs at
+                           # temperature 0.6 (per PATH, not per
+                           # provider — Groq articles also go to 0.6,
+                           # down from 0.69). Repair rounds share this
+                           # call site, so they use 0.6 too.
+                           temperature=0.6)
         if not content or not isinstance(content, str):
             audit_logger.warning(f"GENERATE_LONGFORM_FAILED|{symbol}|{category}|no_content")
             return None
