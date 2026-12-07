@@ -210,6 +210,30 @@ def closing_key(post: str, n: int = 4) -> str:
         _shortpost_body(post)))[:n])
 
 
+def _shape_b_tokens(toks: list) -> bool:
+    """SHAPE_B ('It <word> <number>') over opening tokens —
+    the same token rule the opening-diversity diagnostic's
+    analyze.py uses (tokens from _shortpost_words, so '17.1%'
+    tokenizes to '17', '1'). Only the first 3 tokens are
+    read, so a stored opening key (first 4 tokens) carries
+    the shape with no ledger schema change."""
+    return (len(toks) >= 3 and toks[0] == "it"
+            and toks[1].isalpha() and toks[2]
+            and toks[2][0].isdigit())
+
+
+def is_shape_b_opening(post: str) -> bool:
+    """True if the post opens with the SHAPE_B formula
+    ('It jumped 17.1%...' / 'It rose 5.7%...')."""
+    return _shape_b_tokens(_shortpost_words(
+        _first_sentence(_shortpost_body(post))))
+
+
+def _opening_key_is_shape_b(okey) -> bool:
+    """True if a stored opening key matches SHAPE_B."""
+    return _shape_b_tokens((okey or "").split())
+
+
 def classify_device(post: str) -> str:
     """Single device label for a finished post. The LEAD shape
     wins: a post that opens with "Volume ran..." is a volume
@@ -650,7 +674,12 @@ def validate_shortpost(post, symbol, token=None, snapshot=None,
     correction (4 Dec 2026). "direct" is never a reuse. All three
     checks are exact-match on code-derived keys, so a good post
     cannot false-positive: it opens and closes differently by
-    construction."""
+    construction. The shape check (6 Dec 2026) adds a fourth:
+    a post opening with the SHAPE_B formula ('It <word>
+    <number>') is rejected when any of the last
+    DEVICE_LEDGER_WINDOW entries opened with the same shape —
+    the shape, not the verb, so 'It rose' after 'It jumped'
+    is a reuse while 'It sat near the top' is not."""
     if not post or not post.strip():
         return False, "empty"
     if "\n" in post:
@@ -687,6 +716,16 @@ def validate_shortpost(post, symbol, token=None, snapshot=None,
         okey = opening_key(text)
         if okey and okey in {u.get("opening_key") for u in recent}:
             return False, "opening_reused"
+        # Shape check (6 Dec 2026): a SHAPE_B opening is a
+        # reuse when the same shape opened any of the last
+        # DEVICE_LEDGER_WINDOW recorded posts. The shape reads
+        # off the stored opening keys, so no ledger schema
+        # change; the window semantics are the same as the
+        # device/opening/closing checks above.
+        if (is_shape_b_opening(text) and any(
+                _opening_key_is_shape_b(u.get("opening_key"))
+                for u in recent)):
+            return False, "shape_reused:it_word_number"
         ckey = closing_key(text)
         if ckey and ckey in {u.get("closing_key") for u in recent}:
             return False, "closing_reused"
@@ -803,7 +842,7 @@ def generate_shortpost(token, category, scores, snapshot=None,
             # attempt 2). Name the required rewrite explicitly.
             if failure_note.startswith(
                     ("device_reused", "opening_reused",
-                     "closing_reused")):
+                     "closing_reused", "shape_reused")):
                 hint = ("Rewrite the post with a different shape "
                         "— a direct observation of this token's "
                         "own data. Use only figures from the "
