@@ -14,6 +14,7 @@ from generators.shortpost import (
     classify_device,
     closing_key,
     generate_shortpost,
+    is_shape_b_opening,
     opening_key,
     recent_devices,
     record_device_use,
@@ -469,3 +470,130 @@ def test_generate_recovers_on_third_attempt(monkeypatch, tmp_path):
     assert seen["calls"] == 3
     assert [u["device"] for u in recent_devices(store)] == [
         "btc_contrast_open", "direct"]
+
+
+# --------------------------------------------------- shape check
+# Shape check (6 Dec 2026): a post opening with the SHAPE_B
+# formula ('It <word> <number>') is a reuse when the same shape
+# opened any of the last 3 recorded posts. The shape, not the
+# verb — 'It rose' after 'It jumped' is a reuse, while 'It sat
+# near the top' is not. The live incident was SNXXB/ACT
+# (5 Dec 2026, both Groq): 'It jumped 17.1%' then
+# 'It jumped 16.2%', keys 'it jumped 17 1' vs 'it jumped 16 2'
+# — same first 2 tokens, diverge at token 3, so the n=4
+# opening key never fired.
+
+SHAPE_B_POST = ("$T: It jumped 17.1% in 24 h, trading near the "
+                "top of its range.")
+# HYPE figures, all traced to HYPE_SNAPSHOT (change 0.5%,
+# volume ratio 1.26): a SHAPE_B post that passes every other
+# check, so the shape check is the only thing that can reject
+# it when the window holds the shape.
+HYPE_SHAPE_B_POST = ("$HYPE: It rose 0.5% while volume ran 1.26 "
+                     "times its weekly average.")
+
+
+def test_is_shape_b_opening():
+    assert is_shape_b_opening("$T: It jumped 17.1% in 24 h.")
+    assert is_shape_b_opening("$T: It rose 5.7% on heavy volume.")
+    assert is_shape_b_opening("$T: It fell 0.696 points less "
+                              "than Bitcoin.")
+    # 'It' + word + non-number: not the shape.
+    assert not is_shape_b_opening(
+        "$T: It sat near the top of its range.")
+    # Fewer than 3 tokens: not the shape.
+    assert not is_shape_b_opening("$T: It fell.")
+    # Number in the verb slot: not the shape.
+    assert not is_shape_b_opening("$T: It 5% higher all session.")
+    # Not an 'it' opening at all.
+    assert not is_shape_b_opening(
+        "$T: Volume ran twice its weekly pace.")
+    assert not is_shape_b_opening("$T: A steep 24-hour slide.")
+
+
+def test_validate_rejects_shape_reuse_within_window():
+    # Different verb, different number — the same shape as the
+    # ledger entry. The n=4 opening key does NOT catch this
+    # ('it rose 5' vs 'it jumped 17 1'); the shape check must.
+    used = _used(SHAPE_B_POST)
+    ok, reason = validate_shortpost(
+        "$T: It rose 5% while the tape stayed flat.",
+        "T", used=used)
+    assert (ok, reason) == (False, "shape_reused:it_word_number")
+
+
+def test_validate_allows_shape_b_when_window_clean():
+    used = _used(DIRECT_POST,
+                 "$T: A flat tape and a flat price, all session "
+                 "long.",
+                 "$T: Price barely moved while the tape stayed "
+                 "flat.")
+    ok, _ = validate_shortpost(
+        HYPE_SHAPE_B_POST, "HYPE", token=HYPE_TOKEN,
+        snapshot_dict=HYPE_SNAPSHOT, used=used)
+    assert ok
+
+
+def test_validate_allows_shape_b_outside_window():
+    # The SHAPE_B entry is 4 posts back — outside the window
+    # of 3, same semantics as the device/opening/closing
+    # checks.
+    used = _used(SHAPE_B_POST, DIRECT_POST,
+                 "$T: A flat tape and a flat price, all session "
+                 "long.",
+                 "$T: Price barely moved while the tape stayed "
+                 "flat.")
+    ok, _ = validate_shortpost(
+        HYPE_SHAPE_B_POST, "HYPE", token=HYPE_TOKEN,
+        snapshot_dict=HYPE_SNAPSHOT, used=used)
+    assert ok
+
+
+def test_validate_shape_check_ignores_non_shape_b_it_opening():
+    # 'It sat near the top' is an 'it' opening but not SHAPE_B
+    # (third token is a word, not a number) — it must pass
+    # even with the shape in the window.
+    used = _used(SHAPE_B_POST)
+    ok, _ = validate_shortpost(
+        "$T: It sat near the top of its range all session.",
+        "T", used=used)
+    assert ok
+
+
+def test_retry_note_for_shape_reuse_names_the_rewrite(
+        monkeypatch, tmp_path):
+    """A shape_reused rejection must route to the existing
+    'different shape' retry hint, the same hint the device /
+    opening / closing reuses get — the model is told to rewrite
+    with a different shape, not just to fix a figure."""
+    store = str(tmp_path / "devices.json")
+    record_device_use(SHAPE_B_POST, "T", store)
+    prompts = []
+    bodies = [
+        # Attempt 1: SHAPE_B, numbers traced — only the shape
+        # check can reject it.
+        "It rose 0.5% while volume ran 1.26 times its weekly "
+        "average.",
+        # Attempt 2: direct.
+        "More traffic than usual, with price still near the "
+        "day's floor.",
+    ]
+
+    def fake(prompt, system_prompt=None, category=None, **kwargs):
+        prompts.append(prompt)
+        return bodies[min(len(prompts) - 1, len(bodies) - 1)]
+
+    monkeypatch.setattr(sp, "generate", fake)
+    monkeypatch.setattr(sp, "is_similar_to_recent", lambda post: False)
+    monkeypatch.setattr(sp, "add_to_recent", lambda post: None)
+    result = generate_shortpost(HYPE_TOKEN, "HOT", {},
+                                snapshot_dict=HYPE_SNAPSHOT,
+                                device_store_path=store)
+    assert result is not None
+    assert len(prompts) == 2
+    assert "shape_reused:it_word_number" in prompts[1]
+    assert "different shape" in prompts[1]
+    assert "do not invent numbers" in prompts[1]
+    assert result["post"] == ("$HYPE: More traffic than usual, "
+                              "with price still near the day's "
+                              "floor.")
