@@ -112,6 +112,8 @@ except ImportError:  # pragma: no cover - non-Unix platforms
 
 import llm
 from config import CACHE_DIR, SHORTFORM_LONG_FORMAT_MAX_TOKENS
+from generators.content_brain import shortpost_brain_block as \
+    _shortpost_brain_block
 from generators.notes import insert_ticker
 from generators.quality_gate import (
     has_editorial_violation,
@@ -588,6 +590,8 @@ def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
         "described as a room going quiet, a pulse, a rhythm, a "
         "breath; 'lingered' as the default verb; 'Volume ran...' "
         "as the default opening.\n\n"
+        "CONTENT BRAIN — what past batches learned (follow these):\n"
+        f"{_shortpost_brain_block()}\n\n"
         f"DATA — verified current market conditions for "
         f"${symbol}{cat}:\n{facts}\n\n"
         "Do not include the ticker in your reply; it is added in "

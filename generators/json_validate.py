@@ -732,9 +732,12 @@ def _gate_banner_text(article, snapshot_dict, research_pack) -> "str | None":
     headline/deck numbers match the snapshot; stance echo equals
     the code-derived stance; headline verb (if any) matches the
     magnitude band; deck <= 140 chars; deck names a catalyst only
-    when one exists (and then verbatim). Crash-safety: a non-dict
-    article or a non-string headline/deck/stance cannot be judged
-    here (completeness already reports it) — pass."""
+    when one exists (in words, without figures — prompt-only
+    guidance; the verbatim check was deliberately removed
+    8 Dec 2026, see the comment at the causal check below).
+    Crash-safety: a non-dict article or a non-string
+    headline/deck/stance cannot be judged here (completeness
+    already reports it) — pass."""
     if not isinstance(article, dict):
         return None
     headline = article.get("headline")
@@ -776,8 +779,15 @@ def _gate_banner_text(article, snapshot_dict, research_pack) -> "str | None":
     if _CAUSAL_RE.search(deck):
         if not catalyst:
             return "deck_names_catalyst_without_one"
-        if catalyst.lower() not in deck.lower():
-            return "deck_catalyst_not_verbatim"
+        # DELIBERATE GATE WEAKENING (8 Dec 2026, zyel's catalyst
+        # reword): the old verbatim-substring check
+        # (deck_catalyst_not_verbatim) is removed on purpose. The
+        # deck rule is now prompt-only guidance — name the
+        # catalyst's claim in words, without any figure from it —
+        # and a deck that paraphrases the claim must pass here.
+        # Gate 1 above still blocks any catalyst figure in
+        # headline/deck (headline_deck_number_not_in_snapshot), so
+        # a deck quoting figures fails there.
     return None
 
 
