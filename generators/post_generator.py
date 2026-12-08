@@ -715,7 +715,7 @@ PARTS — {lo}-{hi} words total (floor 350 when the Development takes the short 
 - THE DEVELOPMENT (120-180 words when the pack has a full path with distinct events; 40–80 words when the path is a single move with no distinct events): verified events in chronological order, told from the research pack's path facts — the 24h-ago price, the session low and high with the hours at which each occurred, and the sequence between them. Timestamps become sequence, not inventory: tell what happened first, what happened next, and where the session ended. Tell the sequence and stop — never stretch a thin sequence to fill the band. When the snapshot or path facts are missing, write a shorter, restrained development from the verified snapshot alone — never manufacture a timeline.
 - THE HIDDEN CONTEXT (100-160 words): the numbers' home — volume vs its 7-day average, performance vs BTC, and the position in the 24h range — and the single home for any discrepancy or limitation in the record. A discrepancy is disclosed here once, proportionally, and nowhere else: state what does not reconcile and what it leaves unknown, then move on. Name missing data here, specifically, from the MISSING list in the research pack. No other part names a limitation.
 - THE UNWRITTEN CONFLICT (120-180 words): the strongest evidence-supported positive reading AND the strongest evidence-supported cautious reading, developed in prose — no BULL or BEAR headings. Write it in two paragraphs: the first makes the positive case, the second the cautious case. Inside a JSON string a paragraph break is the two characters `\\n\\n` — write the conflict as ONE string, `\"conflict\": \"<positive case>\\n\\n<cautious case>\"`. Reuse numbers only as brief pointers, never re-explained. Both readings must argue from the SAME evidence: name the one fact or figure both readings turn on, state what each reading makes of it, and say what cannot yet be decided about it. Show the two forces in prose and let them stand: never label either side as "the X reading", never rank the interpretations against each other, and never close with an "on balance" verdict. The stance above is preserved; never manufacture certainty, and missing evidence never implies weakness.
-- THE UNWRITTEN (50-80 words): state the specific unavailable information that would change the read, and how. Name 1–2 items from the MISSING list, say what each would show, and what it would mean for the stance if it arrived. Do not restate the session's facts and do not close with a summary of the article. No new snapshot numbers. Must end with terminal punctuation — a period, closing on a restrained observation or impression, never a question.{impression_line}
+- THE UNWRITTEN (50-80 words): state the specific unavailable information that would change the read, and how — but in implication rather than inventory. Name 1–2 items from the MISSING list — say what each would show, and what it would mean for the stance if it arrived — folded into the image or the tension, never listed as "X would show Y". Name what is missing by what the record cannot say. Do not restate the session's facts and do not close with a summary of the article. No new snapshot numbers. Never imply a cause the record does not show: imply the absence of the key, never a false key. Must end with terminal punctuation — a period, closing on a restrained observation or impression, never a question.{impression_line}
 - INVALIDATION (one sentence, JSON field only — never printed in the body, and not counted in the parts total): the single condition that would prove the stance wrong.
 
 RULES:
@@ -852,12 +852,16 @@ _FIELD_REPAIR_INSTRUCTIONS = {
     "unwritten": (
         "Write a replacement close of 50-80 words that states the "
         "specific unavailable information that would change the read, "
-        "and how: name 1–2 items from the MISSING list, say what each "
-        "would show, and what it would mean for the stance if it "
-        "arrived. Do not restate the session's facts and do not close "
+        "and how — but in implication rather than inventory: name "
+        "1–2 items from the MISSING list — say what each would show, and "
+        "what it would mean for the stance if it arrived — folded "
+        "into the image or the tension, never listed as \"X would "
+        "show Y\". Name what is missing by what the record cannot "
+        "say. Do not restate the session's facts and do not close "
         "with a summary of the article. Ends with a period, and "
         "contains no question mark — never a question. No new "
-        "snapshot numbers."),
+        "snapshot numbers. Never imply a cause the record does not "
+        "show: imply the absence of the key, never a false key."),
     # §3.3: the weighing failure lives in the conflict. The exact
     # weighing phrase is appended by _field_block_instruction.
     "conflict": (
@@ -935,12 +939,17 @@ _SECTION_SPECS = {
         "rank them, never close with an 'on balance' verdict."),
     "unwritten": (
         "Write THE UNWRITTEN (50-80 words): state the specific "
-        "unavailable information that would change the read, and how. "
-        "Name 1–2 items from the MISSING list, say what each would "
-        "show, and what it would mean for the stance if it arrived. "
-        "Do not restate the session's facts and do not close with a "
-        "summary of the article. No new snapshot numbers. Must end "
-        "with terminal punctuation — a period, never a question."),
+        "unavailable information that would change the read, and how "
+        "— but in implication rather than inventory. Name 1–2 items "
+        "from the MISSING list — say what each would show, and what it "
+        "would mean for the stance if it arrived — folded into the "
+        "image or the tension, never listed as \"X would show Y\". "
+        "Name what is missing by what the record cannot say. Do not "
+        "restate the session's facts and do not close with a summary "
+        "of the article. No new snapshot numbers. Never imply a cause "
+        "the record does not show: imply the absence of the key, "
+        "never a false key. Must end with terminal punctuation — a "
+        "period, never a question."),
 }
 
 

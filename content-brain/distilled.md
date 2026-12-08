@@ -47,9 +47,11 @@ Sources: `examples.md` §4–§5, `rules.md` §4 (D1, D4), §7,
   then say what each reading makes of it and what cannot yet be decided
   about it. A Conflict that argues two different facts is not a
   same-evidence Conflict.
-- The Unwritten must name settlement consequences: for each missing
-  item, say what it would show AND what it would mean for the stance if
-  it arrived — not a summary of the article.
+- The Unwritten must name settlement consequences — but in implication
+  rather than inventory: the 1–2 missing items must still be there,
+  each with what it would show and what it would mean for the stance,
+  folded into the image or the tension, never listed as "X would show
+  Y". Never imply a cause the record does not show.
 - Hidden Context states the mismatch implication: when a figure's basis
   is odd (a range position measured against extremes the hourly tape
   never recorded), say what the odd basis implies for the read.

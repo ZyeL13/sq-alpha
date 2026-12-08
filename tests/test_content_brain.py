@@ -66,6 +66,11 @@ def test_digest_sections_nonempty():
     assert status["article_chars"] > 500
     assert "guest" in cb.shortpost_brain_block()
     assert "settlement consequences" in cb.article_brain_block()
+    # Digest lines wrap; normalize whitespace before phrase checks.
+    article_block = " ".join(cb.article_brain_block().split())
+    assert "in implication rather than inventory" in article_block
+    assert ("for each missing item, say what it would show AND what it "
+            "would mean" not in article_block)
 
 
 def test_loader_reads_tmp_digest(monkeypatch, tmp_path):
