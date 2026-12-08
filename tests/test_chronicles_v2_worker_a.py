@@ -145,18 +145,22 @@ def test_invalidation_missing_fails_completeness_gate():
     assert reason == "article_missing_field:invalidation"
 
 
-def test_unwritten_job_is_literary_not_a_report():
-    """The Unwritten job ties back to the opening, conveys the
-    interpretation without lecturing, and leaves one thought; the
-    invalidation trigger is a JSON-only field, never a report
-    instruction in the close."""
+def test_unwritten_job_is_settlement_not_a_summary():
+    """D1: The Unwritten job names the specific unavailable
+    information that would change the read and what it would mean
+    for the stance — it does not return to the opening tension or
+    close with a summary. The invalidation trigger is a JSON-only
+    field, never a report instruction in the close."""
     from generators.post_generator import build_longform_prompt
 
     prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
-    assert "return to the tension the opening raised" in prompt
-    assert "without lecturing" in prompt
-    assert "leave the reader with one relevant thought" in prompt
-    assert "never as a report instruction" in prompt
+    assert "state the specific unavailable information" in prompt
+    assert "Name 1–2 items from the MISSING list" in prompt
+    assert "what it would mean for the stance if it arrived" in prompt
+    assert "do not close with a summary of the article" in prompt
+    assert "No new snapshot numbers" in prompt
+    assert "return to the tension the opening raised" not in prompt
+    assert "No new facts, no new numbers" not in prompt
     assert ("restate the stance and the single invalidation trigger"
             not in prompt)
     assert "one restrained philosophical observation" not in prompt

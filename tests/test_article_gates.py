@@ -306,6 +306,176 @@ def test_gate2_matches_volume_ratio_percent():
         "volume ran 70.0% below its seven-day average", flat) == []
 
 
+# ------------------------------------------------------- derived arithmetic
+# Iter1 (zyel decision (b), 8 Dec 2026): a figure the model computed
+# from pack numbers is accepted when it recomputes from the snapshot
+# — difference of two pack figures, or one pack figure divided by
+# another stated as a percent. The three concrete cases from the
+# D1-D7 fixture run: BTC $2,335.24, CREAM 13%, COMP $16.76 million.
+def test_gate2_accepts_derived_arithmetic_from_pack_numbers():
+    """Positive cases: each of the three fixture figures passes
+    gate 2 — a difference, a ratio as a percent, and a pack figure
+    rounded and spelled out with its unit word."""
+    from generators.json_validate import _article_numbers
+
+    btc = _article_numbers({"price": 43663.35, "session_low": 41328.11,
+                            "price_24h_ago": 51145.5,
+                            "change_24h": -16.012})
+    assert _find_unmatched_article_numbers(
+        "From that low, the token recovered $2,335.24.", btc) == []
+    assert _find_unmatched_article_numbers(
+        "The last quote remained $7,482.15 below the opening "
+        "reference.", btc) == []
+    cream = _article_numbers({"volume_24h": 276098.07,
+                              "volume_7d_avg": 2056405.64,
+                              "change_24h": 65.354})
+    assert _find_unmatched_article_numbers(
+        "Turnover ran at 13% of its seven-day average.", cream) == []
+    comp = _article_numbers({"volume_24h": 16762895.57,
+                             "volume_7d_avg": 2626068.43,
+                             "change_24h": -26.427})
+    assert _find_unmatched_article_numbers(
+        "Turnover reached $16.76 million, against a seven-day "
+        "average of $2.63 million.", comp) == []
+
+
+def test_gate2_accepts_btc_attempt2_development_verbatim():
+    """The after-leg BTC attempt-2 Development — the draft that died
+    on number_not_in_snapshot:$2,335.24 — passes gate 2 verbatim
+    under the derived-arithmetic rule: both computed figures
+    recompute (price minus session low; 24h-ago price minus price),
+    and the spelled-out billions match the volumes."""
+    from generators.json_validate import _article_numbers
+
+    btc = _article_numbers(
+        {"price": 43663.35, "change_24h": -16.012,
+         "volume_24h": 7874495064.62, "high": 52194.0, "low": 40832.87,
+         "volume_7d_avg": 3233742732.48, "range_position": 0.2491,
+         "range_width_pct": 26.02, "btc_relative": 0.0,
+         "price_24h_ago": 51145.5, "session_low": 41328.11,
+         "session_high": 51145.5})
+    development = (
+        "Twenty-four hours before the snapshot, the token stood at "
+        "$51,145.50. The session high was also $51,145.50, recorded "
+        "23 hours ago, so the day offered no later rise above its "
+        "starting mark. Price then moved lower; the session low "
+        "arrived two hours ago at $41,328.11. From that low, the "
+        "token recovered $2,335.24 and stood at $43,663.35 at the "
+        "snapshot. That lift changed the immediate direction, but "
+        "not the day's larger sequence: the last quote remained "
+        "$7,482.15 below the opening reference, a 16.0% decline "
+        "across the period. The low was recorded only two hours "
+        "before the snapshot, leaving that late recovery as the "
+        "final event in the path. The session ended off its bottom, "
+        "though the climb had not restored even the level from "
+        "which the day began.")
+    assert _find_unmatched_article_numbers(development, btc) == []
+
+
+def test_gate2_rejects_derived_looking_numbers_that_do_not_recompute():
+    """Negative cases: a derived-looking number that matches no
+    recomputation still fails; a number close to a recomputation
+    but outside tolerance fails; a figure built from a number that
+    is not in the pack (wrong operands) fails."""
+    from generators.json_validate import _article_numbers
+
+    btc = _article_numbers({"price": 43663.35, "session_low": 41328.11,
+                            "price_24h_ago": 51145.5, "high": 52194.0,
+                            "low": 40832.87, "change_24h": -16.012})
+    # No pair of BTC pack figures differs by $5,000.00.
+    assert "$5,000.00" in _find_unmatched_article_numbers(
+        "The token recovered $5,000.00 from the low.", btc)
+    # $2,400.00 is near the $2,335.24 recovery but 2.8% off —
+    # outside the 1% derived tolerance.
+    assert "$2,400.00" in _find_unmatched_article_numbers(
+        "The token recovered $2,400.00 from the low.", btc)
+    # $3,663.35 is 43,663.35 minus 40,000 — and 40,000 is not a
+    # pack figure, so no recomputation matches it.
+    assert "$3,663.35" in _find_unmatched_article_numbers(
+        "The token recovered $3,663.35 from the low.", btc)
+    cream = _article_numbers({"volume_24h": 276098.07,
+                              "volume_7d_avg": 2056405.64,
+                              "change_24h": 65.354})
+    # 37% matches no volume ratio in the CREAM pack.
+    assert "37%" in _find_unmatched_article_numbers(
+        "Turnover ran at 37% of its seven-day average.", cream)
+    # 14.5% is near the 13.43% ratio but 1.07pp off — outside the
+    # 0.5pp derived tolerance.
+    assert "14.5%" in _find_unmatched_article_numbers(
+        "Turnover ran at 14.5% of its seven-day average.", cream)
+
+
+def test_derived_figures_record_their_operands_as_cited():
+    """The progression gate credits a derived citation to the two
+    pack numbers it was computed from (a difference cites its
+    minuend and subtrahend; a ratio cites its numerator and
+    denominator); a non-recomputing figure cites nothing."""
+    from generators.json_validate import (
+        _article_numbers, _cited_number_keys)
+
+    btc = _article_numbers({"price": 43663.35, "session_low": 41328.11,
+                            "price_24h_ago": 51145.5,
+                            "change_24h": -16.012})
+    assert _cited_number_keys(
+        "The token recovered $2,335.24.", btc) == {
+        "price", "session_low"}
+    cream = _article_numbers({"volume_24h": 276098.07,
+                              "volume_7d_avg": 2056405.64,
+                              "change_24h": 65.354})
+    assert _cited_number_keys(
+        "Turnover ran at 13% of its seven-day average.", cream) == {
+        "volume", "volume_7d_avg"}
+    assert _cited_number_keys(
+        "Turnover ran at 37% of its seven-day average.", cream) == set()
+    # Direct-first: $0.47M matches the PYR volume directly, so it
+    # cites ONLY volume — not the operand keys of the coincidental
+    # recomputation volume-minus-price, which is the same number
+    # within 1% (the $0.021 subtrahend is negligible). Without this
+    # rule the phantom 'price' citation tripped the cross-section
+    # restatement check on the PYR fixed conflict.
+    pyr = _article_numbers({"price": 0.021, "low": 0.019,
+                            "volume_24h": 467346.74,
+                            "volume_7d_avg": 562831.61,
+                            "change_24h": -48.78})
+    assert _cited_number_keys(
+        "The $0.47M of volume shows the move was widely traded.",
+        pyr) == {"volume"}
+
+
+def test_longform_prompt_allows_derived_arithmetic_narrowly():
+    """The prompt states the derived-arithmetic boundary the same
+    way the validator enforces it: difference or ratio-as-percent
+    only, recomputing from the pack — anything else computed is
+    invented."""
+    from generators.post_generator import build_longform_prompt
+
+    token = {"symbol": "BTC", "price": 43663.35,
+             "price_change_percent": -16.012}
+    pack = {"symbol": "BTC", "facts": {"price": 43663.35},
+            "stance": "BEARISH", "angle": "test",
+            "missing": {"fillable": [], "unavailable": []}}
+    prompt = build_longform_prompt(token, "LOSERS", {}, pack)
+    assert ("exact arithmetic on pack numbers" in prompt
+            and "difference of two pack figures" in prompt
+            and "divided by another and stated as a percent" in prompt
+            and "never compute from a number that is not in the pack"
+            in prompt)
+
+
+def test_number_repair_line_names_the_recomputation_rule():
+    """The gate-2 repair line tells the model a rejected number must
+    either be in the snapshot or recompute from it — the old line
+    ("must come from the snapshot") would have told it to delete a
+    correct derived figure."""
+    from generators.post_generator import _field_block_instruction
+
+    line = _field_block_instruction(
+        "hidden_context", ["number_not_in_snapshot:$9.99"], {},
+        {"symbol": "X"}, {"facts": {}})
+    assert "does not recompute from snapshot numbers" in line
+    assert "exact arithmetic on snapshot numbers" in line
+
+
 # ------------------------------------------------------- causal claims
 def test_causal_claim_without_catalyst_fails(good, pack):
     bad = copy.deepcopy(good)
@@ -432,12 +602,106 @@ def test_ena_published_article_fails_new_gates():
         "limitation_restatement:opening")
 
 
+def test_weighing_gate_allows_the_same_evidence_hinge():
+    """D4: the hinge — the same evidence supporting two readings,
+    without ranking them — is the Conflict's argument, not weighing.
+    All three allowed verb frames pass; a ranking still fails, and
+    a ranking smuggled into the same sentence as a hinge is still
+    caught (only the hinge clause is stripped, not the sentence)."""
+    from generators.json_validate import _gate_weighing
+
+    def article_with(conflict):
+        return {
+            "opening": "The token moved.",
+            "development": "The token moved.",
+            "hidden_context": "The token moved.",
+            "conflict": conflict,
+            "unwritten": "The token moved.",
+        }
+
+    assert _gate_weighing(article_with(
+        "Both readings stop at the same thin volume, and neither "
+        "can claim it.")) is None
+    assert _gate_weighing(article_with(
+        "The same thin volume supports two readings.")) is None
+    assert _gate_weighing(article_with(
+        "The same thin volume leaves both readings open.")) is None
+    assert _gate_weighing(article_with(
+        "The same thin volume leaves the two readings open.")) is None
+    assert _gate_weighing(article_with(
+        "Both readings turn on the same thin volume.")) is None
+    # Rankings still fail.
+    assert _gate_weighing(article_with(
+        "On balance, the cautious reading is stronger.")).startswith(
+        "weighing_language:")
+    assert _gate_weighing(article_with(
+        "The evidence supports a neutral reading.")) == (
+        "weighing_language:the evidence supports a neutral reading")
+    assert _gate_weighing(article_with(
+        "The cautious reading is stronger.")) == (
+        "weighing_language:reading is stronger")
+    # A hinge sentence carrying a ranking is still caught.
+    assert _gate_weighing(article_with(
+        "Both readings stop at the same thin volume, and on balance "
+        "the cautious reading is stronger.")).startswith(
+        "weighing_language:")
+
+
+def test_weighing_gate_catches_hyphenated_rankings():
+    """Iter1: the COMP after-leg Conflict ranked with 'the
+    better-supported account' and no gate caught it — the markers
+    use spaces, the model used a hyphen. Hyphens are normalized
+    before matching, so the hyphenated and spaced forms are caught
+    alike, by the weighing gate and by the paragraph gate; the
+    hinge still passes."""
+    from generators.json_validate import (
+        _gate_paragraph_jobs, _gate_weighing)
+
+    def article_with(conflict):
+        return {
+            "opening": "The token moved.",
+            "development": "The token moved.",
+            "hidden_context": "The token moved.",
+            "conflict": conflict,
+            "unwritten": "The token moved.",
+        }
+
+    # The verbatim COMP sentence.
+    comp = ("That combination makes the bearish stance the "
+            "better-supported account of this session.")
+    assert _gate_weighing(article_with(comp)) == (
+        "weighing_language:better supported")
+    # Two paragraphs, so the paragraph gate judges the marker
+    # itself rather than the paragraph count.
+    two_para = comp + "\n\nThe cautious case rests on the same figures."
+    assert _gate_paragraph_jobs(article_with(two_para)) == (
+        "conclusion_in_body:conflict")
+    # Spaced form caught identically.
+    assert _gate_weighing(article_with(comp.replace(
+        "better-supported", "better supported"))) == (
+        "weighing_language:better supported")
+    # Other hyphenated ranking markers.
+    assert _gate_weighing(article_with(
+        "On-balance, the cautious reading is stronger.")).startswith(
+        "weighing_language:")
+    assert _gate_weighing(article_with(
+        "The best-supported account is the bearish one.")) == (
+        "weighing_language:best supported")
+    assert _gate_weighing(article_with(
+        "That is the more-defensible reading.")) == (
+        "weighing_language:the more defensible reading")
+
+
 def test_ena_new_article_passes_new_gates():
     """The re-test article (gpt-6-luna, 2 Dec 2026, attempt 1)
-    passes every new gate from the same recovered pack — the
-    refactor's end-to-end proof. The discrepancy is disclosed in
-    exactly one sentence, in Hidden Context; the only other
-    disclosure sentence there names the missing catalyst."""
+    passes every new gate from the same recovered pack — EXCEPT the
+    D5 missing-list cap: its Hidden Context names all 7 unavailable
+    items, so gate 3 now reports missing_list_catalogue. The
+    article is a recovered verbatim record, so the text is NOT
+    trimmed to fit the new rule; the test records the one failure
+    instead. The discrepancy is disclosed in exactly one sentence,
+    in Hidden Context; the only other disclosure sentence there
+    names the missing catalyst."""
     import re
 
     from tests.test_chronicles_fixtures import ena_new_article, ena_pack
@@ -448,7 +712,7 @@ def test_ena_new_article_passes_new_gates():
     pack = ena_pack()
     new = ena_new_article()
     assert validate_article_json(new, pack["facts"], pack) == (
-        True, None, None)
+        False, "missing_list_catalogue:hidden_context", "3")
     title = re.sub(r"\$([A-Z]+)", r"\1", new["title"]).strip()
     assert validate_longform(
         title, _assemble_labelled_body(new), symbol="ENA")[0] is True
@@ -473,6 +737,38 @@ def test_missing_gate_passes_vacuously_for_empty_list(good, pack):
     empty_pack = copy.deepcopy(pack)
     empty_pack["missing"] = {"fillable": [], "unavailable": []}
     assert _gate_missing(good, empty_pack) is None
+
+
+def test_missing_list_catalogue_cap(good, pack):
+    """D5: Hidden Context names at most 2 UNAVAILABLE missing
+    items — more is a catalogue. Fillable items are exempt: the
+    good fixture names 2 unavailable + the fillable news catalyst
+    and passes. The catalogue failure attributes to Hidden Context
+    so a repair round can fix it."""
+    from generators.json_validate import _field_for_reason, _gate_missing
+
+    assert _gate_missing(good, pack) is None
+    three = copy.deepcopy(good)
+    three["hidden_context"] = three["hidden_context"] + (
+        " Order-book depth is also unavailable.")
+    assert _gate_missing(three, pack) == (
+        "missing_list_catalogue:hidden_context")
+    assert _field_for_reason(
+        "missing_list_catalogue:hidden_context", three) == "hidden_context"
+    # Exactly 2 unavailable + the fillable catalyst passes (the
+    # good fixture itself); 0 named still fails the >= 1 rule.
+    none_named = copy.deepcopy(good)
+    none_named["hidden_context"] = (
+        "Volume totaled half a million dollars against a 7-day "
+        "daily average of $833K, a ratio of 0.6x.")
+    assert _gate_missing(none_named, pack) == "missing_data_not_named"
+    # A flat-list pack (no fillable/unavailable split) keeps the
+    # old >= 1 behaviour with no cap applied.
+    flat_pack = copy.deepcopy(pack)
+    flat_pack["missing"] = ["news catalyst", ">24h price history",
+                            "market cap at move time",
+                            "funding rates and open interest"]
+    assert _gate_missing(three, flat_pack) is None
 
 
 # ------------------------------------------------------- headline / stance
@@ -784,12 +1080,10 @@ PYR_B = {
         "distinctly more pronounced.\n\n"
         "A token-specific event is one possible explanation, but the "
         "research names no news catalyst; the catalyst source beyond "
-        "RSS text is unavailable. The path beyond 24 hours, market "
-        "cap at move time, funding rates and open interest, holder "
-        "flows, order-book depth, and sub-hourly timing are also "
-        "unavailable. Those details could help distinguish a brief "
-        "dislocation from persistent pressure, but their absence is "
-        "not evidence for either outcome."),
+        "RSS text and market cap at move time are unavailable. Those "
+        "details could help distinguish a brief dislocation from "
+        "persistent pressure, but their absence is not evidence for "
+        "either outcome."),
     "conflict": (
         "The token\u2019s current price is above its session low and "
         "reported volume was below its seven-day average. Those facts "

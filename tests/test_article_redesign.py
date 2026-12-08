@@ -228,13 +228,14 @@ def test_build_longform_prompt_part_jobs_stated_once():
         "the strongest evidence-supported positive reading",
         "the strongest evidence-supported cautious reading",
         "no BULL or BEAR headings",
+        "Both readings must argue from the SAME evidence",
         "never manufacture certainty",
         "missing evidence never implies weakness",
-        "return to the tension the opening raised",
-        "convey what the evidence means without lecturing",
-        "leave the reader with one relevant thought",
-        "never as a report instruction",
-        "No new facts, no new numbers",
+        "state the specific unavailable information",
+        "say what each would show",
+        "what it would mean for the stance if it arrived",
+        "do not close with a summary of the article",
+        "No new snapshot numbers",
         "Must end with terminal punctuation",
     ]
     for job in jobs:
@@ -243,6 +244,8 @@ def test_build_longform_prompt_part_jobs_stated_once():
     lowered = prompt.lower()
     principles = [
         "every part must add information no earlier part stated",
+        "every sentence must carry a fact, a relation, a reading, "
+        "or an open question",
         "a limitation is stated once, in hidden context only",
         "separate fact, interpretation, speculation",
         "the article argues the stance above",
@@ -266,7 +269,15 @@ def test_build_longform_prompt_part_jobs_stated_once():
 
     lo, hi = LONGFORM_TARGET_WORDS
     assert "THE OPENING (60-100 words" in prompt
-    assert "THE DEVELOPMENT (120-180 words" in prompt
+    # D3: the Development band is conditional — 120-180 for a full
+    # path, 40–80 for a single move; the total floor drops to 350
+    # when the short band applies.
+    assert ("THE DEVELOPMENT (120-180 words when the pack has a full "
+            "path with distinct events; 40–80 words when the path is "
+            "a single move with no distinct events)" in prompt)
+    assert "never stretch a thin sequence to fill the band" in prompt
+    assert "(floor 350 when the Development takes the short band)" \
+        in prompt
     assert "THE HIDDEN CONTEXT (100-160 words" in prompt
     assert "THE UNWRITTEN CONFLICT (120-180 words" in prompt
     assert "THE UNWRITTEN (50-80 words" in prompt
@@ -374,17 +385,19 @@ def test_build_longform_prompt_names_range_width_basis():
 
 def test_build_longform_prompt_data_roles():
     """Chronicles v2 (Worker C): the prompt must carry the data-roles
-    section — numbers enter by role (opening fact / baseline /
-    turning point / supporting evidence / unresolved evidence) — and
-    state that not every number must enter the narrative."""
+    section — numbers enter by role (baseline / turning point /
+    supporting evidence / unresolved evidence) — and state that not
+    every number must enter the narrative. D2: the Opening carries
+    no figure, so the 'opening fact' role is gone."""
     from generators.post_generator import build_longform_prompt
 
     prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
     lowered = prompt.lower()
     assert "data roles" in lowered
-    for role in ("opening fact", "baseline", "turning point",
+    for role in ("baseline", "turning point",
                  "supporting evidence", "unresolved evidence"):
         assert role in lowered, role
+    assert "opening fact" not in lowered
     assert "not every number must enter the narrative" in lowered
     assert "the key metrics live in the record line" in lowered
 
@@ -403,7 +416,7 @@ def test_build_longform_prompt_impression_line_on_unwritten():
     assert "one specific discussion question" not in lowered
     assert "never a question" in lowered
     # The line repeats no part job and no §3.1 principle.
-    assert lowered.count("return to the tension the opening raised") == 1
+    assert lowered.count("state the specific unavailable information") == 1
     assert lowered.count("never invent") <= 1
     # Flag off: no impression line, but the UNWRITTEN bullet still
     # states the no-question rule unconditionally.

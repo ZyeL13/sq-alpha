@@ -1,5 +1,6 @@
 # generators/post_generator.py
 import json
+import re
 from typing import Dict, Any, Optional
 import llm
 from llm import generate
@@ -679,9 +680,10 @@ RESEARCH PACK (JSON — cite ONLY numbers from here):
 PRINCIPLES (each applies once):
 - Every part must add information no earlier part stated.
 - Every paragraph must move the story one step further, never restate a fact with different synonyms.
+- Every sentence must carry a fact, a relation, a reading, or an open question. A sentence that only restates the stance or the move in prettier words is cut — clever phrasing is not information.
 - A limitation is stated once, in Hidden Context only.
-- Separate fact, interpretation, speculation: a fact is a RESEARCH PACK number; an interpretation is a read labeled by its reasons; speculation names the unknown and the specific datum that would resolve it, and belongs only in Hidden Context.
-- State a conclusion when the data supports it: the article argues the stance above — but the conclusion itself lives ONLY in THE UNWRITTEN, never inside the opening, the development, the hidden context, or the conflict.
+- Separate fact, interpretation, speculation: a fact is a RESEARCH PACK number; an interpretation is a read labeled by its reasons; speculation names the unknown and the specific datum that would resolve it. A gap is NAMED in Hidden Context; what its resolution would MEAN for the stance belongs in The Unwritten.
+- State a conclusion when the data supports it: the article argues the stance above — the stance is argued in the Conflict; The Unwritten states what would change it. The conclusion never lives inside the opening, the development, or the hidden context.
 - Missing data is named specifically, from the MISSING list in the research pack — never "limited data" in the abstract.
 
 CHRONICLE CRAFT (how meaning is built without announcing it):
@@ -692,7 +694,6 @@ CHRONICLE CRAFT (how meaning is built without announcing it):
 - Restraint: the unwritten part of the story is what the reader finishes themselves.
 
 DATA ROLES — numbers enter the narrative by role, not by inventory:
-- opening fact: the one number that earns attention (usually the anomaly itself);
 - baseline: the starting point a move is measured from;
 - turning point: the number that shows something changed;
 - supporting evidence: a number that strengthens an interpretation already argued;
@@ -704,12 +705,12 @@ LANGUAGE (brief §5 — devices used sparingly, never forced):
 - Banned: archaic or fake-Shakespearean language; forced king, empire, or war references; "In the ever-evolving landscape"; "That distinction matters"; repeating "It remains to be seen"; and the template habits the text gate rejects: "leaves room for", "size is not explanation", "in plain terms", "that gap prevents", "neither can be asserted", "go beyond the evidence", "that makes restraint", "a lack of analysis".
 - Also banned, the weighing and hedging habits the validator rejects: "taken at face value", "the available data suggests", "a restrained ... interpretation is ... possible", "the evidence supports a ... reading", "this does not necessarily indicate", "on one hand", "on the other hand". Show the two forces in prose and let them stand; never rank readings against each other.
 
-PARTS — {lo}-{hi} words total. Each part has one job; do that job and nothing else. One job per paragraph: a paragraph does exactly one job — never pack interpretation, missing data, and a conclusion into a single paragraph. Every part MUST be at least 30 words (THE UNWRITTEN at least 25) — count each part before replying; a shorter part fails validation:
-- THE OPENING (60-100 words, one paragraph): the most meaningful or most unusual verified event in the pack — never a mechanical price, percentage, or volume summary. Open on the central tension the event creates, without explaining everything yet.
-- THE DEVELOPMENT (120-180 words): verified events in chronological order, told from the research pack's path facts — the 24h-ago price, the session low and high with the hours at which each occurred, and the sequence between them. Timestamps become sequence, not inventory: tell what happened first, what happened next, and where the session ended. When the snapshot or path facts are missing, write a shorter, restrained development from the verified snapshot alone — never manufacture a timeline.
+PARTS — {lo}-{hi} words total (floor 350 when the Development takes the short band). Each part has one job; do that job and nothing else. One job per paragraph: a paragraph does exactly one job — never pack interpretation, missing data, and a conclusion into a single paragraph. Every part MUST be at least 30 words (THE UNWRITTEN at least 25) — count each part before replying; a shorter part fails validation:
+- THE OPENING (60-100 words, one paragraph): the most meaningful or most unusual verified event in the pack — never a mechanical price, percentage, or volume summary. State no number or figure in the Opening; name the tension in words only (the move, the volume, the market) and let Development state the figures. Open on the central tension the event creates, without explaining everything yet.
+- THE DEVELOPMENT (120-180 words when the pack has a full path with distinct events; 40–80 words when the path is a single move with no distinct events): verified events in chronological order, told from the research pack's path facts — the 24h-ago price, the session low and high with the hours at which each occurred, and the sequence between them. Timestamps become sequence, not inventory: tell what happened first, what happened next, and where the session ended. Tell the sequence and stop — never stretch a thin sequence to fill the band. When the snapshot or path facts are missing, write a shorter, restrained development from the verified snapshot alone — never manufacture a timeline.
 - THE HIDDEN CONTEXT (100-160 words): the numbers' home — volume vs its 7-day average, performance vs BTC, and the position in the 24h range — and the single home for any discrepancy or limitation in the record. A discrepancy is disclosed here once, proportionally, and nowhere else: state what does not reconcile and what it leaves unknown, then move on. Name missing data here, specifically, from the MISSING list in the research pack. No other part names a limitation.
-- THE UNWRITTEN CONFLICT (120-180 words): the strongest evidence-supported positive reading AND the strongest evidence-supported cautious reading, developed in prose — no BULL or BEAR headings. Write it in two paragraphs: the first makes the positive case, the second the cautious case. Inside a JSON string a paragraph break is the two characters `\\n\\n` — write the conflict as ONE string, `\"conflict\": \"<positive case>\\n\\n<cautious case>\"`. Reuse numbers only as brief pointers, never re-explained. Show the two forces in prose and let them stand: never label either side as "the X reading", never rank the interpretations against each other, and never close with an "on balance" verdict. The stance above is preserved; never manufacture certainty, and missing evidence never implies weakness.
-- THE UNWRITTEN (50-80 words): return to the tension the opening raised and close the reading — convey what the evidence means without lecturing, and leave the reader with one relevant thought to carry away. The condition that would prove the read wrong belongs here only when it helps the reader see what still needs proving, never as a report instruction. No new facts, no new numbers. Must end with terminal punctuation — a period, closing on a restrained observation or impression, never a question.{impression_line}
+- THE UNWRITTEN CONFLICT (120-180 words): the strongest evidence-supported positive reading AND the strongest evidence-supported cautious reading, developed in prose — no BULL or BEAR headings. Write it in two paragraphs: the first makes the positive case, the second the cautious case. Inside a JSON string a paragraph break is the two characters `\\n\\n` — write the conflict as ONE string, `\"conflict\": \"<positive case>\\n\\n<cautious case>\"`. Reuse numbers only as brief pointers, never re-explained. Both readings must argue from the SAME evidence: name the one fact or figure both readings turn on, state what each reading makes of it, and say what cannot yet be decided about it. Show the two forces in prose and let them stand: never label either side as "the X reading", never rank the interpretations against each other, and never close with an "on balance" verdict. The stance above is preserved; never manufacture certainty, and missing evidence never implies weakness.
+- THE UNWRITTEN (50-80 words): state the specific unavailable information that would change the read, and how. Name 1–2 items from the MISSING list, say what each would show, and what it would mean for the stance if it arrived. Do not restate the session's facts and do not close with a summary of the article. No new snapshot numbers. Must end with terminal punctuation — a period, closing on a restrained observation or impression, never a question.{impression_line}
 - INVALIDATION (one sentence, JSON field only — never printed in the body, and not counted in the parts total): the single condition that would prove the stance wrong.
 
 RULES:
@@ -717,7 +718,7 @@ RULES:
 - Headline must be Title Case: capitalize every major word (minor words like 'at', 'the', 'of' may stay lowercase) — never an all-lowercase headline like 'surges at the range edge', and never an ALL-CAPS word in the headline (write 'Collapses', not 'COLLAPSES'). Never put the ticker in the headline — spell out the token or say "the token". State the fact with a hook, in plain verbs — no sensational shouting.
 - Format numbers for reading: round percentages to 1 decimal, write money with $ and commas ($106.0M for millions), round ratios to 2 decimals — never dump raw floats like 0.6000000024000001 or 133.33333333333331%.
 - range_width_pct is (24h high - 24h low) / current price, as a percent — state that basis whenever you cite it (e.g. a $2.35 high and $1.53 low against a $2.32 price is a 35.3% range width).
-- Use only the RESEARCH PACK above. Never invent numbers, technical levels, catalysts, or market sentiment.
+- Use only the RESEARCH PACK above. Never invent numbers, technical levels, catalysts, or market sentiment. Figures computed from pack numbers are allowed only as exact arithmetic on pack numbers: the difference of two pack figures, or one pack figure divided by another and stated as a percent. A rounded restatement of a pack figure is allowed too ($16.76M for a $16,762,895.57 volume, "$16.76 million" spelled out). Anything else computed is invented — never compute from a number that is not in the pack.
 - An interpretation is a view with reasons, not a trade instruction: never tell readers to buy, sell, hold, enter, or exit, and never present the article as financial advice.
 - Refer to the token as ${symbol} (with $ prefix, uppercase) exactly ONCE, in the first line of the body. In every later sentence use "the token" — never repeat the cashtag.
 - Do not mention related tokens unless directly relevant to the data.
@@ -782,6 +783,10 @@ def _repair_field_for_reason(reason, article):
         return _FIELD_REPAIR_REASONS[reason]
     if reason == "stance_mismatch":
         return None
+    if reason.startswith("missing_list_catalogue:"):
+        # D5: the catalogue lives in Hidden Context, same as the
+        # unnamed-missing failure it refines.
+        return "hidden_context"
     if reason.startswith("weighing_language:"):
         return "conflict"
     if reason.startswith("headline_deck_number_not_in_snapshot:"):
@@ -836,27 +841,39 @@ _FIELD_REPAIR_INSTRUCTIONS = {
         "Write a replacement opening in the same literary voice — "
         "open on a scene or a tension drawn from the verified event, "
         "never a price, percentage or volume summary, and never open "
-        "with the cashtag followed by a move and a figure. Keep it "
-        "about the same length as the original opening (at least 30 "
-        "words)."),
+        "with the cashtag followed by a move and a figure. State no "
+        "number or figure in the Opening; name the tension in words "
+        "only. Keep it about the same length as the original opening "
+        "(at least 30 words)."),
     "unwritten": (
-        "Write a replacement close of 50-80 words that returns to "
-        "the tension the opening raised, ends with a period, and "
-        "contains no question mark — never a question. No new facts, "
-        "no new numbers."),
+        "Write a replacement close of 50-80 words that states the "
+        "specific unavailable information that would change the read, "
+        "and how: name 1–2 items from the MISSING list, say what each "
+        "would show, and what it would mean for the stance if it "
+        "arrived. Do not restate the session's facts and do not close "
+        "with a summary of the article. Ends with a period, and "
+        "contains no question mark — never a question. No new "
+        "snapshot numbers."),
     # §3.3: the weighing failure lives in the conflict. The exact
     # weighing phrase is appended by _field_block_instruction.
     "conflict": (
         "Rewrite the conflict in two paragraphs, positive case then "
-        "cautious case, in prose. Do not label either side as "
+        "cautious case, in prose. Both readings must argue from the "
+        "SAME evidence: name the one fact or figure both readings "
+        "turn on, state what each reading makes of it, and say what "
+        "cannot yet be decided about it. Do not label either side as "
         "'the X reading', do not rank them, do not close with an "
         "'on balance' verdict."),
     "development": (
-        "Write a replacement development of 120-180 words: verified "
+        "Write a replacement development (120-180 words when the pack "
+        "has a full path with distinct events; 40–80 words when the "
+        "path is a single move with no distinct events): verified "
         "events in chronological order, told from the research pack's "
         "path facts — the 24h-ago price, the session low and high "
         "with the hours at which each occurred, and the sequence "
-        "between them. Never manufacture a timeline."),
+        "between them. Tell the sequence and stop — never stretch a "
+        "thin sequence to fill the band. Never manufacture a "
+        "timeline."),
     "hidden_context": (
         "Write a replacement hidden context of 100-160 words: the "
         "numbers' home — volume vs its 7-day average, performance vs "
@@ -880,15 +897,20 @@ _SECTION_SPECS = {
     "opening": (
         "Write THE OPENING (60-100 words, one paragraph): the most "
         "meaningful or most unusual verified event in the pack — never "
-        "a mechanical price, percentage, or volume summary. Open on "
+        "a mechanical price, percentage, or volume summary. State no "
+        "number or figure in the Opening; name the tension in words "
+        "only and let Development state the figures. Open on "
         "the central tension the event creates, without explaining "
         "everything yet."),
     "development": (
-        "Write THE DEVELOPMENT (120-180 words): verified events in "
-        "chronological order, told from the research pack's path facts "
-        "— the 24h-ago price, the session low and high with the hours "
-        "at which each occurred, and the sequence between them. "
-        "Never manufacture a timeline."),
+        "Write THE DEVELOPMENT (120-180 words when the pack has a "
+        "full path with distinct events; 40–80 words when the path "
+        "is a single move with no distinct events): verified events "
+        "in chronological order, told from the research pack's path "
+        "facts — the 24h-ago price, the session low and high with the "
+        "hours at which each occurred, and the sequence between them. "
+        "Tell the sequence and stop — never stretch a thin sequence "
+        "to fill the band. Never manufacture a timeline."),
     "hidden_context": (
         "Write THE HIDDEN CONTEXT (100-160 words): the numbers' home "
         "— volume vs its 7-day average, performance vs BTC, and the "
@@ -901,37 +923,84 @@ _SECTION_SPECS = {
         "the strongest evidence-supported positive reading AND the "
         "strongest evidence-supported cautious reading, developed in "
         "prose — no BULL or BEAR headings. The first paragraph makes "
-        "the positive case, the second the cautious case. Never label "
-        "either side as 'the X reading', never rank them, never close "
-        "with an 'on balance' verdict."),
+        "the positive case, the second the cautious case. Both "
+        "readings must argue from the SAME evidence: name the one "
+        "fact or figure both readings turn on, state what each "
+        "reading makes of it, and say what cannot yet be decided "
+        "about it. Never label either side as 'the X reading', never "
+        "rank them, never close with an 'on balance' verdict."),
     "unwritten": (
-        "Write THE UNWRITTEN (50-80 words): return to the tension the "
-        "opening raised and close the reading — convey what the "
-        "evidence means without lecturing, and leave the reader with "
-        "one relevant thought to carry away. No new facts, no new "
-        "numbers. Must end with terminal punctuation — a period, "
-        "never a question."),
+        "Write THE UNWRITTEN (50-80 words): state the specific "
+        "unavailable information that would change the read, and how. "
+        "Name 1–2 items from the MISSING list, say what each would "
+        "show, and what it would mean for the stance if it arrived. "
+        "Do not restate the session's facts and do not close with a "
+        "summary of the article. No new snapshot numbers. Must end "
+        "with terminal punctuation — a period, never a question."),
 }
 
 
+# D6 helpers: one-line summaries for a missing-section repair
+# block, so the model gets the content without the wording to echo.
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+_NUMBER_UNIT_RE = re.compile(
+    r"\$?\d[\d,]*(?:\.\d+)?(?:\s*(?:%|x|M|B|K|points?|pp))?(?![A-Za-z0-9-])",
+    re.IGNORECASE)
+
+
+def _first_sentence(text, max_words=25):
+    """First sentence of a section, truncated to max_words."""
+    if not isinstance(text, str) or not text.strip():
+        return ""
+    first = _SENTENCE_SPLIT_RE.split(text.strip(), maxsplit=1)[0]
+    words = first.split()
+    if len(words) > max_words:
+        first = " ".join(words[:max_words])
+    return first
+
+
+def _numbers_as_list(text):
+    """Value+unit pairs from prose, comma-joined, order-preserved,
+    de-duplicated — the numbers only, no prose around them. A
+    number glued to a time unit ("24h", "24-hour") is not a value
+    and is skipped."""
+    if not isinstance(text, str):
+        return ""
+    seen = []
+    for match in _NUMBER_UNIT_RE.finditer(text):
+        value = match.group(0).strip()
+        if value and value not in seen:
+            seen.append(value)
+    return ", ".join(seen)
+
+
 def _missing_section_block(field, article, pack):
-    """Spec + context for a missing section (§3.8 step 1). For
-    `unwritten` the block carries the opening and the conflict; for
-    `development` the pack's path facts; for `conflict` the opening
-    and hidden context the two readings argue from; for
-    `hidden_context` the pack numbers and the MISSING list. Every
-    block ends with the no-repeat constraint the differentiation
-    and repetition gates enforce."""
+    """Spec + context for a missing section (§3.8 step 1). D6: the
+    context is a one-line summary, not the full prose — the repair
+    prompt used to hand the model the exact wording it must not
+    repeat, which manufactures paraphrase. For `unwritten` the
+    block carries the opening's first sentence and the conflict's
+    two readings as one clause each; for `development` the pack's
+    path facts; for `conflict` the hidden context's numbers as a
+    value+unit list; for `hidden_context` the pack numbers and the
+    MISSING list. Every block ends with the no-repeat constraints
+    the differentiation and repetition gates enforce, plus the
+    claim-level constraint (reference by value only)."""
     facts = pack.get("facts") or {}
     parts = [_SECTION_SPECS[field]]
     if field == "unwritten":
-        if isinstance(article.get("opening"), str):
-            parts.append(
-                "Opening (return to its tension): "
-                f"{article['opening']}")
-        if isinstance(article.get("conflict"), str):
-            parts.append(
-                f"Conflict (do not re-argue it): {article['conflict']}")
+        opening = _first_sentence(article.get("opening"))
+        if opening:
+            parts.append(f"Opening tension: {opening}")
+        conflict = article.get("conflict")
+        if isinstance(conflict, str) and conflict.strip():
+            paras = [p.strip() for p in conflict.split("\n\n")
+                     if p.strip()]
+            clauses = [_first_sentence(p) for p in paras[:2]]
+            clauses = [c for c in clauses if c]
+            if clauses:
+                parts.append("Conflict readings: "
+                             + " / ".join(clauses))
     elif field == "development":
         path = {k: facts[k] for k in sorted(facts)
                 if any(s in k for s in ("price", "low", "high", "hour",
@@ -940,14 +1009,11 @@ def _missing_section_block(field, article, pack):
         parts.append("Path facts from the research pack: "
                      + json.dumps(path, sort_keys=True, default=str))
     elif field == "conflict":
-        if isinstance(article.get("opening"), str):
-            parts.append(
-                "Opening (the evidence the two readings argue from): "
-                f"{article['opening']}")
-        if isinstance(article.get("hidden_context"), str):
-            parts.append(
-                "Hidden context (the numbers' home): "
-                f"{article['hidden_context']}")
+        numbers = _numbers_as_list(article.get("hidden_context"))
+        if numbers:
+            parts.append(f"Evidence: {numbers}")
+        else:
+            parts.append("Evidence: the numbers in the research pack.")
     elif field == "hidden_context":
         parts.append("Numbers from the research pack: "
                      + json.dumps(facts, sort_keys=True, default=str))
@@ -962,7 +1028,9 @@ def _missing_section_block(field, article, pack):
             f"Angle (why this is an article): {pack.get('angle')}")
         parts.append(f"Stance: {pack.get('stance')}")
     parts.append("Do not repeat numbers, claims, or the discrepancy "
-                 "already stated in the other sections.")
+                 "already stated in the other sections. Do not "
+                 "restate any fact already stated in an earlier "
+                 "part; reference it by its value only.")
     return "\n".join(parts)
 
 
@@ -986,8 +1054,11 @@ def _field_block_instruction(field, reasons, article, token, pack):
             number = reason.split(":", 1)[1]
             extra.append(
                 f"Remove or replace '{number}' — it is not in the "
-                "snapshot. Every number in this field must come from "
-                "the snapshot.")
+                "snapshot and does not recompute from snapshot "
+                "numbers. Every number in this field must come from "
+                "the snapshot, or be exact arithmetic on snapshot "
+                "numbers (a difference of two figures, or a ratio "
+                "stated as a percent).")
         elif reason == "missing_data_not_named":
             missing = pack.get("missing") or {}
             items = list(missing.get("fillable") or [])
@@ -995,6 +1066,12 @@ def _field_block_instruction(field, reasons, article, token, pack):
             extra.append(
                 "Name the missing data specifically, from the MISSING "
                 f"list in the research pack: {named}.")
+        elif reason.startswith("missing_list_catalogue:"):
+            extra.append(
+                "Name at most 2 unavailable items from the MISSING "
+                "list in Hidden Context. Keep every other sentence "
+                "of the Hidden Context unchanged; only shorten the "
+                "missing-data sentence to name at most 2 items.")
         elif reason.startswith(("section_repetition:",
                                 "section_adds_no_new_info:")):
             extra.append(
@@ -1014,7 +1091,8 @@ def _field_block_instruction(field, reasons, article, token, pack):
         elif reason == "conclusion_in_body":
             extra.append(
                 "Do not close with a verdict in this section — the "
-                "conclusion lives only in THE UNWRITTEN.")
+                "stance is argued in the Conflict; The Unwritten "
+                "states what would change it.")
         elif reason.startswith("paragraph_mixed_jobs:"):
             extra.append(
                 "Give each paragraph one job only — do not mix a "

@@ -377,7 +377,7 @@ def test_build_longform_prompt_impression_line_keeps_contracts():
     # A's contract: each part job stated once, each §3.1 principle
     # at most once — the added line repeats none of them.
     lowered = prompt.lower()
-    assert lowered.count("return to the tension the opening raised") == 1
+    assert lowered.count("state the specific unavailable information") == 1
     assert lowered.count("never invent") <= 1
 def test_pulse_headline_rule():
     from generators.quality_gate import validate_mode_post
