@@ -301,6 +301,102 @@ def _article_numbers(snapshot_dict: dict) -> dict:
     return numbers
 
 
+# Derived-arithmetic acceptance (iter1, zyel decision (b), 8 Dec 2026):
+# a cited figure the model COMPUTED from pack numbers is accepted
+# when — and only when — it recomputes from the snapshot within
+# tolerance. Allowed operations, narrowly:
+#   - difference: a - b for two distinct dollar keys (a recovery,
+#     a gap to a reference price), cited as a dollar figure;
+#   - ratio as a percent: (a / b) * 100 for two distinct dollar
+#     keys (a share of an average), cited as a percent.
+# A pack figure restated with a spelled-out unit ("$16.76 million"
+# for a 16,762,895.57 volume) is a reformat, not a derivation, and
+# is matched by the direct dollar rule once the unit word is read.
+# EXCLUDED — a derivation that cannot be verified deterministically
+# from the cited value alone is not accepted: compound derivations
+# (a difference then a ratio, e.g. (high - low) / price as a
+# percent), ratios of percents, products, and any operation on a
+# number that is not in the snapshot. A number that merely looks
+# derived but matches no recomputation still fails.
+# Tolerances: derived dollars 1% relative (tighter than the 2%
+# direct-match tolerance — two operands rounded to cents move a
+# difference by far less); derived percents max(0.5pp, 1% relative)
+# — 0.5pp covers whole-percent rounding (13% for a 13.43% ratio),
+# 1% relative covers fine rounding at large percents. The security
+# is in the recomputation, not the tolerance width: the cited value
+# must land on a pair the pack actually contains.
+_DERIVED_DOLLAR_REL_TOL = 0.01
+_DERIVED_PCT_ABS_TOL = 0.5
+_DERIVED_PCT_REL_TOL = 0.01
+_DERIVED_DOLLAR_KEYS = ("price", "high", "low", "volume",
+                        "volume_7d_avg", "price_24h_ago",
+                        "session_low", "session_high")
+_SPELLED_OUT_UNIT_RE = re.compile(r"(billion|million|thousand)s?\b")
+_SPELLED_OUT_MULTIPLIERS = {"billion": 1e9, "million": 1e6,
+                            "thousand": 1e3}
+
+
+def _spelled_out_multiplier(content: str, end: int) -> float:
+    """Multiplier for a spelled-out unit word directly after a
+    dollar match ("$16.76 million" -> 1e6). Only the word
+    immediately after the match, after whitespace, counts; a KMB
+    suffix on the match itself takes precedence (callers only ask
+    when there is none)."""
+    match = _SPELLED_OUT_UNIT_RE.match(content[end:].lstrip())
+    if not match:
+        return 1.0
+    return _SPELLED_OUT_MULTIPLIERS[match.group(1)]
+
+
+def _derived_match(value: float, kind: str, numbers: dict) -> set:
+    """Operand keys whose recomputation matches `value`, or empty.
+
+    kind "dollar": value is a - b for distinct dollar keys, both
+    present, a > b (the cited magnitude; the reverse order covers
+    the other direction). kind "pct": value is (a / b) * 100 for
+    distinct dollar keys, b != 0, sign-insensitive like the direct
+    percent rule. Returns the operand keys (both), so callers can
+    record the citation against the numbers it was computed from.
+    Any other kind returns empty — no derivation is accepted by
+    default."""
+    if value is None or not numbers:
+        return set()
+    keys = [k for k in _DERIVED_DOLLAR_KEYS if k in numbers]
+    if kind == "dollar":
+        for a in keys:
+            for b in keys:
+                if a == b:
+                    continue
+                try:
+                    cand = numbers[a] - numbers[b]
+                except (TypeError, ValueError):
+                    continue
+                if cand <= 0:
+                    continue
+                if abs(value - cand) <= _DERIVED_DOLLAR_REL_TOL * cand:
+                    return {a, b}
+        return set()
+    if kind == "pct":
+        for a in keys:
+            for b in keys:
+                if a == b:
+                    continue
+                try:
+                    denom = numbers[b]
+                    if denom == 0:
+                        continue
+                    cand = numbers[a] / denom * 100
+                except (TypeError, ValueError):
+                    continue
+                tol = max(_DERIVED_PCT_ABS_TOL,
+                          _DERIVED_PCT_REL_TOL * abs(cand))
+                if (abs(value - cand) <= tol
+                        or abs(value + cand) <= tol):
+                    return {a, b}
+        return set()
+    return set()
+
+
 def _find_unmatched_article_numbers(content: str, numbers: dict) -> list:
     """Unit-carrying numbers in `content` matching NO snapshot value.
 
@@ -321,7 +417,8 @@ def _find_unmatched_article_numbers(content: str, numbers: dict) -> list:
     dollar_keys = ("price", "high", "low", "volume", "volume_7d_avg",
                    "price_24h_ago", "session_low", "session_high")
 
-    def _record(match, value, keys, closer, sign_insensitive=False):
+    def _record(match, value, keys, closer, sign_insensitive=False,
+                derived=None):
         if value is None:
             return
         for key in keys:
@@ -333,6 +430,11 @@ def _find_unmatched_article_numbers(content: str, numbers: dict) -> list:
                         return
                 except (TypeError, ValueError):
                     continue
+        # Derived arithmetic (iter1): a cited figure that recomputes
+        # from two pack numbers is a citation of those numbers, not
+        # an invention — accept it here, before recording unmatched.
+        if derived and _derived_match(value, derived, numbers):
+            return
         display = content[match.start():match.end()].strip()
         if display and display not in seen:
             seen.add(display)
@@ -340,7 +442,7 @@ def _find_unmatched_article_numbers(content: str, numbers: dict) -> list:
 
     for m in _PCT_RE.finditer(content):
         _record(m, _num(m.group(1)), pct_keys, _close_pct,
-                sign_insensitive=True)
+                sign_insensitive=True, derived="pct")
     for m in _X_RE.finditer(content):
         _record(m, _num(m.group(1)), ("volume_ratio",), _close_pct)
     for m in _DOLLAR_RE.finditer(content):
@@ -348,7 +450,12 @@ def _find_unmatched_article_numbers(content: str, numbers: dict) -> list:
         if value is None:
             continue
         suffix = (m.group(2) or "").upper()
-        value *= _MULTIPLIERS.get(suffix, 1.0)
+        if suffix:
+            value *= _MULTIPLIERS.get(suffix, 1.0)
+        else:
+            # Spelled-out unit ("$16.76 million"): the same pack
+            # figure in a different format, not a new number.
+            value *= _spelled_out_multiplier(content, m.end())
         for key in dollar_keys:
             if key in numbers:
                 try:
@@ -357,6 +464,8 @@ def _find_unmatched_article_numbers(content: str, numbers: dict) -> list:
                 except (TypeError, ValueError):
                     continue
         else:
+            if _derived_match(value, "dollar", numbers):
+                continue
             display = content[m.start():m.end()].strip()
             if display and display not in seen:
                 seen.add(display)
@@ -466,6 +575,12 @@ _WEIGHING_PHRASES = (
     "the strongest favorable",
     "the more proportionate reading",
     "the more defensible reading",
+    # Iter1: the COMP after-leg Conflict ranked with "the
+    # better-supported account" — a ranking the gate must catch,
+    # hyphenated or not (hyphens are normalized before matching,
+    # so the spaced form covers both).
+    "better supported",
+    "best supported",
     "favor the bullish",
     "favor the bearish",
     # "stronger evidence" only in its weighing uses: the PYR v2
@@ -492,6 +607,33 @@ _WEIGHING_PATTERNS = (
     re.compile(r"the evidence supports a [a-z ]+? reading"),
 )
 
+# D4 (article repetition): the hinge — a sentence saying the same
+# evidence supports two readings, without ranking them — is NOT
+# weighing. Three narrow verb frames only; everything else in the
+# ban stays. _find_weighing_phrase strips only the matched hinge
+# clause (not the whole sentence), so a ranking smuggled into the
+# same sentence is still caught.
+_HINGE_ALLOW = re.compile(
+    r"both readings (stop at|turn on|rest on) the same\b"
+    r"|the same [a-z ]+? supports two readings\b"
+    r"|the same [a-z ]+? leaves (both|the two) readings open\b",
+    re.IGNORECASE,
+)
+
+
+def _match_text(text: str) -> str:
+    """Lowercased text with hyphens normalized to spaces, for
+    marker matching (iter1: 'better-supported' is the same
+    construction as 'better supported'). Normalization — rather
+    than a hyphenated duplicate of every marker — covers all
+    current and future multi-word markers (phrases and regexes)
+    in one place. The only new exposure is a hyphenated compound
+    that de-hyphenates into a marker, which the space matcher
+    would already flag in its unhyphenated form ('on balance
+    sheet' is flagged today), so no new false-positive class is
+    introduced."""
+    return text.lower().replace("-", " ")
+
 
 def _find_weighing_phrase(article) -> "str | None":
     """First weighing construction in the article body, or None.
@@ -504,7 +646,13 @@ def _find_weighing_phrase(article) -> "str | None":
         return None
     text = "\n".join(str(article.get(k) or "")
                      for k in ARTICLE_SECTION_KEYS)
-    lowered = text.lower()
+    # D4: strip hinge clauses first — the same evidence supporting
+    # two readings is the Conflict's argument, not a ranking. The
+    # strip runs on the raw text; hyphen normalization happens
+    # after it, so a hyphenated ranking inside a hinge sentence is
+    # still caught.
+    text = _HINGE_ALLOW.sub("", text)
+    lowered = _match_text(text)
     for phrase in _WEIGHING_PHRASES:
         if phrase in lowered:
             return phrase
@@ -676,14 +824,25 @@ def _cited_number_keys(content: str, numbers: dict) -> set:
     def _pct(value):
         if value is None:
             return
+        matched = False
         for key in pct_keys:
             if key in numbers:
                 try:
                     if (_close_pct(value, numbers[key])
                             or _close_pct(value, -numbers[key])):
                         cited.add(key)
+                        matched = True
                 except (TypeError, ValueError):
                     continue
+        # Derived arithmetic (iter1): a recomputable ratio cites
+        # the two pack numbers it was computed from — but only when
+        # it matches NO direct key. A value that already matches
+        # directly (e.g. a rounded volume) must not ALSO collect
+        # operand keys from a coincidental recomputation (a
+        # difference that is ~one operand, the other negligible),
+        # or the restatement check would see phantom citations.
+        if not matched:
+            cited.update(_derived_match(value, "pct", numbers))
 
     for m in _PCT_RE.finditer(content):
         _pct(_num(m.group(1)))
@@ -702,14 +861,25 @@ def _cited_number_keys(content: str, numbers: dict) -> set:
         if value is None:
             continue
         suffix = (m.group(2) or "").upper()
-        value *= _MULTIPLIERS.get(suffix, 1.0)
+        if suffix:
+            value *= _MULTIPLIERS.get(suffix, 1.0)
+        else:
+            value *= _spelled_out_multiplier(content, m.end())
+        matched = False
         for key in dollar_keys:
             if key in numbers:
                 try:
                     if _close_rel(value, numbers[key]):
                         cited.add(key)
+                        matched = True
                 except (TypeError, ValueError):
                     continue
+        # Derived arithmetic (iter1): a recomputable difference
+        # cites the two pack numbers it was computed from — only
+        # when no direct key matched (see _pct above: a rounded
+        # figure must not also collect coincidental operand keys).
+        if not matched:
+            cited.update(_derived_match(value, "dollar", numbers))
     for m in _VOL_RE.finditer(content):
         value = _num(m.group(1))
         if value is not None and "volume_ratio" in numbers:
@@ -827,8 +997,10 @@ _PARAGRAPH_CONCLUSION_MARKERS = (
 
 def _paragraph_markers(paragraph: str):
     """(limitation markers, conclusion markers) found in one
-    paragraph, matched case-insensitively as substrings."""
-    lowered = paragraph.lower()
+    paragraph, matched case-insensitively as substrings, hyphens
+    normalized (iter1: 'better-supported' matches 'better
+    supported' — same _match_text rule as the weighing gate)."""
+    lowered = _match_text(paragraph)
     limitations = [m for m in _PARAGRAPH_LIMITATION_MARKERS
                    if m in lowered]
     conclusions = [m for m in _PARAGRAPH_CONCLUSION_MARKERS
@@ -843,14 +1015,16 @@ def _gate_paragraph_jobs(article) -> "str | None":
     (the PYR v2 conflict packed interpretation + missing data +
     "the bearish conclusion rests on..." into one ~184-word
     paragraph); no paragraph in any of those parts may carry a
-    conclusion marker at all (the verdict lives only in THE
-    UNWRITTEN); limitation markers are confined to Hidden Context,
-    so a limitations paragraph in the opening, development or
-    conflict fails; and the conflict must run at least two
-    paragraphs, so the bullish and bearish cases cannot share one
-    paragraph. Uses .get() — tests call this gate with partial
-    articles (one part + one conflict). Crash-safety: a non-dict
-    article cannot be judged here — pass."""
+    conclusion marker at all (a verdict marker closes the argument;
+    the Conflict shows the two readings and lets them stand, and
+    The Unwritten states what would change the read); limitation
+    markers are confined to Hidden Context, so a limitations
+    paragraph in the opening, development or conflict fails; and
+    the conflict must run at least two paragraphs, so the bullish
+    and bearish cases cannot share one paragraph. Uses .get() —
+    tests call this gate with partial articles (one part + one
+    conflict). Crash-safety: a non-dict article cannot be judged
+    here — pass."""
     if not isinstance(article, dict):
         return None
     for key in ("opening", "development", "hidden_context", "conflict"):
@@ -968,8 +1142,11 @@ def _gate_missing(article, research_pack) -> "str | None":
     pack's missing list is empty, the gate passes vacuously
     (nothing to name) — NOTE: the old gate FAILED an empty list
     (missing_data_not_named, the loop never matched); the vacuous
-    pass is the fix, recorded here. Crash-safety: a non-dict
-    article cannot be judged here — pass."""
+    pass is the fix, recorded here. D5: at most 2 UNAVAILABLE
+    items may be named — more is a catalogue, not a limitation
+    ("missing_list_catalogue:hidden_context"); FILLABLE items are
+    exempt from the count. Crash-safety: a non-dict article cannot
+    be judged here — pass."""
     if not isinstance(article, dict):
         return None
     items = _pack_missing(research_pack)
@@ -978,8 +1155,20 @@ def _gate_missing(article, research_pack) -> "str | None":
     text = (article.get("hidden_context") or "").lower()
     for item in items:
         if item.lower() in text:
-            return None
-    return "missing_data_not_named"
+            break
+    else:
+        return "missing_data_not_named"
+    pack = research_pack if isinstance(research_pack, dict) else {}
+    missing = pack.get("missing") or {}
+    unavailable = []
+    if isinstance(missing, dict):
+        group = missing.get("unavailable")
+        if isinstance(group, (list, tuple)):
+            unavailable = [str(i) for i in group if str(i).strip()]
+    named = sum(1 for item in unavailable if item.lower() in text)
+    if named > 2:
+        return "missing_list_catalogue:hidden_context"
+    return None
 
 
 def _gate_differentiation(article) -> "str | None":
@@ -1068,6 +1257,8 @@ def _field_for_reason(reason, article) -> "str | None":
     if reason == "conflict_single_paragraph":
         return "conflict"
     if reason == "missing_data_not_named":
+        return "hidden_context"
+    if reason.startswith("missing_list_catalogue:"):
         return "hidden_context"
     if reason == "stance_mismatch":
         # Deterministic code fix (overwrite article["stance"] with

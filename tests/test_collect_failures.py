@@ -60,6 +60,8 @@ def test_pyr_attempt1_collects_exactly_three_failures():
         ("mechanical_opening", "1", "opening"),
         ("weighing_language:the cautious reading", "1", "conflict"),
         ("headline_all_caps", "5", "headline"),
+        # D5: the Hidden Context names all 7 unavailable items.
+        ("missing_list_catalogue:hidden_context", "3", "hidden_context"),
     ]
 
 
@@ -72,6 +74,8 @@ def test_cream_attempt1_collects_exactly_four_failures():
         ("headline_all_caps", "5", "headline"),
         ("cross_section_restatement:opening", "1", "opening"),
         ("limitation_outside_hidden_context:opening", "1", "opening"),
+        # D5: the Hidden Context names all 7 unavailable items.
+        ("missing_list_catalogue:hidden_context", "3", "hidden_context"),
     ]
 
 
@@ -101,6 +105,7 @@ def test_passing_article_collects_empty_and_wrapper_passes():
     ("mechanical_opening", "opening"),
     ("conflict_single_paragraph", "conflict"),
     ("missing_data_not_named", "hidden_context"),
+    ("missing_list_catalogue:hidden_context", "hidden_context"),
     ("stance_mismatch", None),
     ("json_invalid", None),
     ("article_not_a_dict", None),

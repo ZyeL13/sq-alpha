@@ -64,6 +64,22 @@ PYR_FIXED_CONFLICT = (
     "buyers to appear at size, and the session gave no sign of them.")
 PYR_FIXED_HEADLINE = "Pyr Collapses 48.8% With No Explanation"
 
+# PYR attempt-1 replacement hidden context: the attempt-1 HC names
+# 6 unavailable items, so D5 adds a catalogue failure to the repair
+# round. The fixed HC keeps the numbers and trims the missing list
+# to 2 unavailable items (+ the fillable news catalyst).
+PYR_FIXED_HIDDEN_CONTEXT = (
+    "Trading volume was 467,347 against a seven-day average of "
+    "562,832, a 0.83 ratio. That is below the recent baseline, not a "
+    "surge in reported activity accompanying the collapse. The "
+    "token's 48.8% decline compares with Bitcoin's 1.1% fall, a "
+    "47.7-percentage-point difference; its range position is 7.1%, "
+    "near the reported low. The record's 24-hour high and low "
+    "($0.047 and $0.019) do not reconcile with the session high and "
+    "low ($0.049 and $0.021), leaving the exact range basis unclear. "
+    "No news catalyst is identified. Also unavailable are market cap "
+    "at move time and funding rates and open interest.")
+
 # CREAM attempt-1 replacement opening: literary, no numbers, no
 # limitation/conclusion markers — so it clears the literary,
 # repetition and paragraph-jobs gates the attempt-1 opening failed.
@@ -76,6 +92,24 @@ CREAM_FIXED_OPENING = (
     "quickly; what it withholds is the reason anyone should trust the "
     "new level.")
 CREAM_FIXED_HEADLINE = "Cream Surges 65.4% Without a Named Catalyst"
+
+# CREAM attempt-1 replacement hidden context: same D5 trim as the
+# PYR one — the attempt-1 HC names 6 unavailable items; the fixed
+# HC keeps the numbers and names 2 (+ the fillable news catalyst).
+CREAM_FIXED_HIDDEN_CONTEXT = (
+    "The move stands out against BTC, which declined 1.1%; the token "
+    "outperformed by 66.5 percentage points. Yet 24-hour volume was "
+    "276,098 against a seven-day average of 2,056,406, or 0.13x that "
+    "baseline. The reported range position is 85.4%, with a 49.0% "
+    "range width, calculated from the $2.25 high and $1.22 low "
+    "against the current $2.10 price. Those range figures do not "
+    "reconcile with the path figures: the stated 24-hour low is "
+    "above both the $1.15 price 24 hours ago and the $1.10 session "
+    "low, while the stated high exceeds the $2.10 session high. The "
+    "record does not establish whether those fields use different "
+    "windows or definitions. No news catalyst is identified; market "
+    "cap at move time and funding rates and open interest are "
+    "unavailable.")
 
 
 PYR_CLOSES = [
@@ -232,6 +266,8 @@ def test_collector_failure_lists_for_fixtures():
         ("mechanical_opening", "1", "opening"),
         ("weighing_language:the cautious reading", "1", "conflict"),
         ("headline_all_caps", "5", "headline"),
+        # D5: the Hidden Context names all 7 unavailable items.
+        ("missing_list_catalogue:hidden_context", "3", "hidden_context"),
     ]
     cream = _load("cream_attempt1_article.json")
     cream_pack = _load("cream_attempt1_pack.json")
@@ -241,6 +277,8 @@ def test_collector_failure_lists_for_fixtures():
         ("headline_all_caps", "5", "headline"),
         ("cross_section_restatement:opening", "1", "opening"),
         ("limitation_outside_hidden_context:opening", "1", "opening"),
+        # D5: the Hidden Context names all 7 unavailable items.
+        ("missing_list_catalogue:hidden_context", "3", "hidden_context"),
     ]
     djtb = _load("djtb_attempt1_article.json")
     djtb_pack = _load("djtb_attempt1_pack.json")
@@ -339,15 +377,17 @@ def test_short_section_still_too_short_label(monkeypatch):
 
 # ------------------------------------------------------- multi-field repair
 def test_pyr_multifield_repair_one_round(monkeypatch, audit_lines):
-    """§3.3: PYR att1's three failures are repaired in ONE round —
-    one call, three fields, no full rewrite."""
+    """§3.3: PYR att1's four failures are repaired in ONE round —
+    one call, four fields, no full rewrite. (D5 adds the catalogue
+    failure — the repair also trims the Hidden Context list.)"""
     import json
 
     pyr = _load("pyr_attempt1_article.json")
     pack = _load("pyr_attempt1_pack.json")
     repair = {"opening": PYR_FIXED_OPENING,
               "conflict": PYR_FIXED_CONFLICT,
-              "headline": PYR_FIXED_HEADLINE}
+              "headline": PYR_FIXED_HEADLINE,
+              "hidden_context": PYR_FIXED_HIDDEN_CONTEXT}
     pg, calls, _ = _setup(
         monkeypatch, [json.dumps(pyr), json.dumps(repair)], pack=pack)
     result = pg.generate_longform(PYR_TOKEN, "LOSERS", {},
@@ -363,15 +403,18 @@ def test_pyr_multifield_repair_one_round(monkeypatch, audit_lines):
     assert "mechanical_opening" in repair_prompt
     assert "weighing_language:the cautious reading" in repair_prompt
     assert "headline_all_caps" in repair_prompt
+    assert "missing_list_catalogue:hidden_context" in repair_prompt
+    assert "Name at most 2 unavailable items" in repair_prompt
     assert "Remove the weighing construction 'the cautious reading'." \
         in repair_prompt
     assert PYR_FIXED_OPENING in body
     assert PYR_FIXED_CONFLICT in body
+    assert PYR_FIXED_HIDDEN_CONTEXT in body
     assert pg.LAST_DRAFT_META["article"]["headline"] == PYR_FIXED_HEADLINE
     assert title == pyr["title"]
     assert any(
         "REPAIR_REQUESTED" in line
-        and "fields=opening,conflict,headline" in line
+        and "fields=opening,conflict,headline,hidden_context" in line
         for line in audit_lines)
     assert any(
         "REPAIR_ROUND" in line and "result=pass" in line
@@ -379,15 +422,18 @@ def test_pyr_multifield_repair_one_round(monkeypatch, audit_lines):
 
 
 def test_cream_multifield_repair_one_round(monkeypatch, audit_lines):
-    """§3.3: CREAM att1's four failures (two fields) are repaired in
-    ONE round — the opening block carries all three opening reasons,
-    including the restatement instruction."""
+    """§3.3: CREAM att1's five failures (three fields) are repaired
+    in ONE round — the opening block carries all three opening
+    reasons, including the restatement instruction. (D5 adds the
+    catalogue failure — the repair also trims the Hidden Context
+    list.)"""
     import json
 
     cream = _load("cream_attempt1_article.json")
     pack = _load("cream_attempt1_pack.json")
     repair = {"opening": CREAM_FIXED_OPENING,
-              "headline": CREAM_FIXED_HEADLINE}
+              "headline": CREAM_FIXED_HEADLINE,
+              "hidden_context": CREAM_FIXED_HIDDEN_CONTEXT}
     pg, calls, _ = _setup(
         monkeypatch, [json.dumps(cream), json.dumps(repair)], pack=pack)
     result = pg.generate_longform(CREAM_TOKEN, "GAINERS", {})
@@ -403,15 +449,36 @@ def test_cream_multifield_repair_one_round(monkeypatch, audit_lines):
     assert "headline_all_caps" in repair_prompt
     assert "cross_section_restatement:opening" in repair_prompt
     assert "limitation_outside_hidden_context:opening" in repair_prompt
+    assert "missing_list_catalogue:hidden_context" in repair_prompt
+    assert "Name at most 2 unavailable items" in repair_prompt
     assert ("Remove the restated limitation/discrepancy from this "
             "section" in repair_prompt)
     assert CREAM_FIXED_OPENING in body
+    assert CREAM_FIXED_HIDDEN_CONTEXT in body
     assert pg.LAST_DRAFT_META["article"]["headline"] == \
         CREAM_FIXED_HEADLINE
     assert any(
         "REPAIR_REQUESTED" in line
-        and "fields=opening,headline" in line
+        and "fields=opening,headline,hidden_context" in line
         for line in audit_lines)
+
+
+def test_missing_list_catalogue_repair_is_a_surgical_cut():
+    """Iter1: the D5 repair line no longer asks for a rewrite of
+    the Hidden Context — 'cut the catalogue to the 1–2 items the
+    reading turns on' made the model rewrite the whole section,
+    and rewrites invent (after-leg CREAM). It now says: keep every
+    other sentence unchanged; only shorten the missing-data
+    sentence to name at most 2 items."""
+    from generators.post_generator import _field_block_instruction
+
+    line = _field_block_instruction(
+        "hidden_context", ["missing_list_catalogue:hidden_context"],
+        {}, {"symbol": "X"}, {"facts": {}})
+    assert ("Keep every other sentence of the Hidden Context "
+            "unchanged; only shorten the missing-data sentence to "
+            "name at most 2 items." in line)
+    assert "cut the catalogue" not in line
 
 
 # ------------------------------------------------------- §3.8 targeted splice
@@ -438,12 +505,44 @@ def test_targeted_splice_repairs_one_missing_section(monkeypatch):
     assert "FIELD 1 — unwritten" in repair_prompt
     assert '"unwritten": "..."' in repair_prompt
     assert "50-80 words" in repair_prompt
-    assert "Opening (return to its tension)" in repair_prompt
-    assert good["opening"] in repair_prompt
-    assert good["conflict"] in repair_prompt
+    # D6: the block carries one-line summaries, not the full prose.
+    assert ("Opening tension: The session cut the token nearly in "
+            "half while the wider market barely moved."
+            in repair_prompt)
+    assert "Conflict readings:" in repair_prompt
+    assert good["opening"] not in repair_prompt
+    assert good["conflict"] not in repair_prompt
+    assert ("Do not restate any fact already stated in an earlier "
+            "part; reference it by its value only." in repair_prompt)
     assert "Rewrite the FULL article" not in repair_prompt
     assert "Do not repeat numbers, claims, or the discrepancy already" \
         " stated in the other sections" in repair_prompt
+
+
+def test_missing_section_block_summarises_instead_of_pasting():
+    """D6: a missing-section repair block carries one-line summaries,
+    not the full prose of the other sections — the model gets what it
+    needs (the tension, the readings, the numbers) without the
+    wording to echo."""
+    from generators.post_generator import _missing_section_block
+
+    good = _load_good()
+    pack = _load("pyr_attempt1_pack.json")
+    block = _missing_section_block("unwritten", good, pack)
+    assert ("Opening tension: The session cut the token nearly in "
+            "half while the wider market barely moved." in block)
+    assert "Conflict readings:" in block
+    assert "Price touched $0.0190 three hours ago" in block
+    assert "Against it, a 48.8% decline" in block
+    assert good["opening"] not in block
+    assert good["conflict"] not in block
+    assert ("Do not restate any fact already stated in an earlier "
+            "part; reference it by its value only." in block)
+    conflict_block = _missing_section_block("conflict", good, pack)
+    assert "Evidence: $0.5M, $833K, 0.6x, 1.7%, 47.1 points" \
+        in conflict_block
+    assert good["hidden_context"] not in conflict_block
+    assert good["opening"] not in conflict_block
 
 
 # ------------------------------------------------------- §3.8 harvest
@@ -470,6 +569,9 @@ def test_harvest_accepts_djtb_shape():
         ("limitation_restatement:unwritten", "1", "unwritten"),
         ("hidden_context_adds_no_new_numbers", "1", "hidden_context"),
         ("conflict_single_paragraph", "1", "conflict"),
+        # D5: the harvested article's Hidden Context names 6
+        # unavailable items (recovered fixture — text untouched).
+        ("missing_list_catalogue:hidden_context", "3", "hidden_context"),
     ]
     # Nothing missing in the good fixture: no harvest.
     assert _try_harvest(_load_good()) is None
