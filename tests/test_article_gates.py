@@ -497,6 +497,50 @@ def test_causal_claim_with_named_catalyst_passes(good, pack):
         ok, with_catalyst["facts"], with_catalyst)[0] is True
 
 
+# ------------------------------------------------------- deck catalyst
+# reword (8 Dec 2026, zyel): the deck names the catalyst's claim in
+# words, without any figure from it — the old
+# deck_catalyst_not_verbatim branch is gone, so a paraphrase passes
+# the banner gate. The kept half still fails: causal language with
+# no catalyst in the pack. And gate 1 (headline/deck numbers) still
+# blocks a deck that quotes catalyst figures.
+def test_deck_paraphrased_catalyst_passes_banner_gate(good, pack):
+    with_catalyst = copy.deepcopy(pack)
+    with_catalyst["catalyst"] = {
+        "text": "I called a $49,000 Bitcoin bottom. "
+                "It fell below $42,000 (cryptoslate)"}
+    paraphrase = copy.deepcopy(good)
+    paraphrase["deck"] = (
+        "The token fell sharply, driven by a bottom call that "
+        "never held.")
+    assert validate_article_json(
+        paraphrase, with_catalyst["facts"], with_catalyst)[0] is True
+
+
+def test_deck_causal_language_without_catalyst_still_fails(good, pack):
+    bad = copy.deepcopy(good)
+    bad["deck"] = (
+        "The token fell sharply, driven by selling with no named "
+        "cause.")
+    ok, reason, gate = validate_article_json(bad, pack["facts"], pack)
+    assert ok is False
+    assert gate == "5"
+    assert reason == "deck_names_catalyst_without_one"
+
+
+def test_deck_quoting_catalyst_figure_still_fails(good, pack):
+    with_catalyst = copy.deepcopy(pack)
+    with_catalyst["catalyst"] = {
+        "text": "I called a $49,000 Bitcoin bottom."}
+    bad = copy.deepcopy(good)
+    bad["deck"] = "The token fell after a $49,000 bottom call."
+    ok, reason, gate = validate_article_json(
+        bad, with_catalyst["facts"], with_catalyst)
+    assert ok is False
+    assert gate == "5"
+    assert reason.startswith("headline_deck_number_not_in_snapshot")
+
+
 # ------------------------------------------------------- missing data
 def test_conflict_generic_fails_gate_3(good, pack):
     # HIDDEN CONTEXT + CONFLICT + UNWRITTEN name no missing item at

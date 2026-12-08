@@ -48,6 +48,8 @@ except ImportError:  # same module as above; kept separate so a
     _load_stored_leads = None
 from generators.chronicles_identity import (
     NAME as CHRONICLES_NAME, TAGLINE as CHRONICLES_TAGLINE)
+from generators.content_brain import article_brain_block as \
+    _article_brain_block
 from generators.record_footer import (
     format_record_line as _format_record_line)
 from generators.quality_gate import validate_post, validate_longform, is_similar_to_recent, clean_redundant_symbol_references, proofread_post, validate_mode_post
@@ -693,6 +695,9 @@ CHRONICLE CRAFT (how meaning is built without announcing it):
 - Dry wit sparingly. One wry line per article is enough.
 - Restraint: the unwritten part of the story is what the reader finishes themselves.
 
+CONTENT BRAIN — what past batches learned (follow these):
+{_article_brain_block()}
+
 DATA ROLES — numbers enter the narrative by role, not by inventory:
 - baseline: the starting point a move is measured from;
 - turning point: the number that shows something changed;
@@ -730,7 +735,7 @@ RULES:
 
 Reply with a single JSON object and nothing else:
 {{"title": "<article title, Title Case, no cashtag, <= 200 chars>", "stance": "{stance}", "opening": "<THE OPENING>", "development": "<THE DEVELOPMENT>", "hidden_context": "<THE HIDDEN CONTEXT>", "conflict": "<THE UNWRITTEN CONFLICT>", "unwritten": "<THE UNWRITTEN>", "invalidation": "<the single condition that would prove the stance wrong, one sentence>", "headline": "<short punchy headline in natural Title Case, <= 90 chars>", "deck": "<one supporting sentence, <= 140 chars>"}}
-Rules for the JSON: "stance" MUST be exactly "{stance}". "headline" uses the headline verb above when it carries a verb. "deck" names a catalyst only when the research pack names one, and then verbatim. No markdown fences, no prose outside the JSON object."""
+Rules for the JSON: "stance" MUST be exactly "{stance}". "headline" uses the headline verb above when it carries a verb. "deck" names a catalyst only when the research pack names one, and then in words, without any figure from it. No markdown fences, no prose outside the JSON object."""
     return prompt
 
 
@@ -755,7 +760,6 @@ _FIELD_REPAIR_REASONS = {
     "headline_verb_mismatch": "headline",
     "deck_too_long": "deck",
     "deck_names_catalyst_without_one": "deck",
-    "deck_catalyst_not_verbatim": "deck",
     "mechanical_opening": "opening",
     # The close is a single field too: a too-short, questioning or
     # unterminated UNWRITTEN repairs by replacing only that field.
@@ -836,7 +840,7 @@ _FIELD_REPAIR_INSTRUCTIONS = {
     "deck": (
         "Write a replacement deck of at most 140 characters. Name a "
         "catalyst only when the research pack names one, and then "
-        "quote it verbatim."),
+        "state it in words, without any figure from it."),
     "opening": (
         "Write a replacement opening in the same literary voice — "
         "open on a scene or a tension drawn from the verified event, "

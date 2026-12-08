@@ -130,7 +130,6 @@ def test_passing_article_collects_empty_and_wrapper_passes():
     ("headline_verb_mismatch", "headline"),
     ("deck_too_long", "deck"),
     ("deck_names_catalyst_without_one", "deck"),
-    ("deck_catalyst_not_verbatim", "deck"),
     ("unwritten_too_short", "unwritten"),
     ("unwritten_has_question", "unwritten"),
     ("unwritten_incomplete", "unwritten"),
