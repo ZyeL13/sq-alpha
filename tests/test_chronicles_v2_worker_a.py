@@ -166,3 +166,23 @@ def test_unwritten_job_is_settlement_not_a_summary():
     assert "one restrained philosophical observation" not in prompt
     assert '"invalidation":' in prompt
     assert "never printed in the body" in prompt
+
+
+def test_unwritten_job_is_tersirat_not_inventory():
+    """D1 tersirat trial (8 Dec 2026, zyel): the settlement content is
+    unchanged — 1–2 missing items, what each would show, what it would
+    mean — but the delivery is implication folded into the image or
+    the tension, never a listed "X would show Y". The boundary is
+    explicit: imply the absence of the key, never a false key."""
+    from generators.post_generator import build_longform_prompt
+
+    prompt = build_longform_prompt(PYR_TOKEN, "LOSERS", {})
+    assert "in implication rather than inventory" in prompt
+    assert "folded into the image or the tension" in prompt
+    assert 'never listed as "X would show Y"' in prompt
+    assert "Name what is missing by what the record cannot say" in prompt
+    assert "imply the absence of the key, never a false key" in prompt
+    assert "Never imply a cause the record does not show" in prompt
+    # Old listing construction (comma-joined enumeration) is gone.
+    assert ("from the MISSING list, say what each would show"
+            not in prompt)

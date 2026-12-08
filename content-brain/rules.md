@@ -102,6 +102,20 @@ filler; (7) preserve factual integrity.
   PRINCIPLE amended: a gap is NAMED in Hidden Context; what its
   resolution would MEAN belongs in The Unwritten. "The stance is argued
   in the Conflict; The Unwritten states what would change it."
+- **D1 tersirat (settled 8 Dec 2026, shipped).**
+  Zyel: when there is no source, use implied meaning instead of stating
+  it so to-the-point. Settlement content is UNCHANGED (1–2 missing items
+  + what each would show + what it would mean) — only the delivery
+  changes: folded into the image or the tension, never listed as "X
+  would show Y". Boundary (principle 7): imply the absence of the key,
+  never a false key — never imply a cause the record does not show.
+  Settled by one Luna leg, 4/5 PASS (10 calls, $0.0158): all five
+  Unwrittens name 2 missing items folded into the image/tension with
+  two-way consequences and land on a closing image; zero cause
+  implication, zero summary close, zero snapshot numbers. Honest
+  degree: the checklist structure is gone, but the "would/could show"
+  verb survives in 5/5 — the gain is in the landing and the weaving,
+  not the verb.
 - **D2 — figure-free Opening.** "State no number or figure in the
   Opening; name the tension in words only." DATA ROLES "opening fact"
   license line deleted.
@@ -284,6 +298,10 @@ is fixed in code and measured.
 - **"direct" device bucket — watch item.** Dominant in every leg
   (10–15/19). A post that fits no named device lands there; the ledger
   cannot tell a fresh `direct` opening from a stale one.
+
+### Trial log
+
+No open trials. (The D1 tersirat trial was settled and moved into §4 D1 on ship, 8 Dec 2026.)
 
 ## 8. Superseded rules (history — do not delete)
 
