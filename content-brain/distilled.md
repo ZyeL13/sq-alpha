@@ -36,7 +36,9 @@ Sources: `hooks.md` §6–§7, `post-patterns.md` §4–§5, `examples.md` §1, 
 - Write figures as digits with their unit (20.6%, 2.4x, $46.43), never
   spelled out ("twenty percent" cannot be checked). Two figures at most.
 - Round ratios to at most 2 decimals; never dump a raw float.
-- Write "seven-day", never "7-day": the "7" counts as a number.
+- Compare volume without a stock phrase: "against its weekly average",
+  "heavier turnover than usual", or the ratio alone. Never
+  "seven-day"/"7-day".
 
 ## article
 

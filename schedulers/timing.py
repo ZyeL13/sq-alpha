@@ -92,6 +92,111 @@ def next_experiment_window_start(now=None) -> datetime:
     return start + timedelta(days=1)
 
 
+# Quiet hours (rebuild spec §4.4): QUIET_HOURS="HH:MM-HH:MM" (WIB)
+# is a sleep window with no generating, scheduling, or posting —
+# production "00:00-06:00". Deliberately separate from the
+# experiment window above: experiment_active() turns the rotation
+# on with the window, and clamp_to_experiment_window piles every
+# shifted post onto the window start. Empty/unparseable = OFF and
+# behaviour is byte-identical to today. Unlike the experiment
+# window, an overnight range (start > end, e.g. "23:00-06:00") is
+# supported; start == end is invalid and means OFF.
+QUIET_HOURS_ENV = "QUIET_HOURS"
+
+
+def _parse_quiet_hours():
+    """Parse QUIET_HOURS into ((sh, sm), (eh, em)) or None."""
+    raw = (os.environ.get(QUIET_HOURS_ENV) or "").strip()
+    if not raw or "-" not in raw:
+        return None
+    start_s, end_s = raw.split("-", 1)
+    try:
+        sh, sm = (int(p) for p in start_s.split(":"))
+        eh, em = (int(p) for p in end_s.split(":"))
+    except ValueError:
+        return None
+    if not (0 <= sh < 24 and 0 <= sm < 60 and 0 <= eh < 24 and 0 <= em < 60):
+        return None
+    if (sh, sm) == (eh, em):
+        return None
+    return (sh, sm), (eh, em)
+
+
+def quiet_hours_active() -> bool:
+    """True only when QUIET_HOURS parses as HH:MM-HH:MM."""
+    return _parse_quiet_hours() is not None
+
+
+def _quiet_interval(now):
+    """(start, end) datetimes of the quiet interval containing
+    `now` (WIB-aware), or None when `now` is outside quiet hours
+    or quiet hours are off. End is exclusive."""
+    parsed = _parse_quiet_hours()
+    if parsed is None:
+        return None
+    (sh, sm), (eh, em) = parsed
+    start = now.replace(hour=sh, minute=sm, second=0, microsecond=0)
+    end = now.replace(hour=eh, minute=em, second=0, microsecond=0)
+    if (sh, sm) < (eh, em):
+        # Same-day window, e.g. 00:00-06:00.
+        if start <= now < end:
+            return start, end
+        return None
+    # Overnight window, e.g. 23:00-06:00.
+    if now >= start:
+        return start, end + timedelta(days=1)
+    if now < end:
+        return start - timedelta(days=1), end
+    return None
+
+
+def in_quiet_hours(now=None) -> bool:
+    """True when `now` (default: now, WIB) is inside quiet hours."""
+    return _quiet_interval(_as_wib(now)) is not None
+
+
+def quiet_end(now=None):
+    """End datetime (WIB) of the current quiet interval, or None
+    when not currently in quiet hours."""
+    interval = _quiet_interval(_as_wib(now))
+    return interval[1] if interval else None
+
+
+def seconds_until_quiet_end(now=None) -> float:
+    """Seconds until quiet hours end; 0.0 when not in quiet."""
+    now = _as_wib(now)
+    interval = _quiet_interval(now)
+    if interval is None:
+        return 0.0
+    return max(0.0, (interval[1] - now).total_seconds())
+
+
+def shift_out_of_quiet(epoch_seconds, delay_seconds=None) -> float:
+    """Shift a scheduled epoch time out of quiet hours (WIB).
+
+    Inside quiet -> quiet end PLUS a distributed gap (the caller's
+    already-drawn post delay, or a fresh get_post_delay() draw),
+    never exactly the quiet end: clamp_to_experiment_window's
+    pile-up on the window start is the pattern this avoids.
+    Outside quiet (or quiet off) -> unchanged."""
+    moment = datetime.fromtimestamp(epoch_seconds, tz=WIB)
+    interval = _quiet_interval(moment)
+    if interval is None:
+        return epoch_seconds
+    if delay_seconds is None:
+        delay_seconds = get_post_delay()
+    candidate = interval[1].timestamp() + delay_seconds
+    # A gap longer than the awake window could land in the next
+    # quiet interval; keep shifting (bounded) until clear.
+    for _ in range(8):
+        interval = _quiet_interval(
+            datetime.fromtimestamp(candidate, tz=WIB))
+        if interval is None:
+            break
+        candidate = interval[1].timestamp() + delay_seconds
+    return candidate
+
+
 def clamp_to_experiment_window(epoch_seconds) -> float:
     """Clamp a scheduled epoch time into the experiment window (WIB).
 
@@ -149,9 +254,63 @@ SESSION_BASE_DELAYS = {
 MIN_POST_GAP_SECONDS = 900  # 15 menit - kualitas dijaga gate (validator, abstensi pool JIT, quota gate), bukan gap (zyel, 7 Des 2026)
 MAX_POST_GAP_SECONDS = 1200  # 20 menit
 
-def get_post_delay() -> int:
-    """Get randomized delay based on current session"""
-    session = get_current_session()
+# Cadence profile (rebuild spec §4.3): POST_GAP_PROFILE=human swaps
+# the 15-20 min metronome for a bucketed, human-shaped gap
+# distribution (35 min - 5 h, mean ~106 min). Anything else
+# (unset, "legacy", garbage) keeps the legacy behaviour exactly.
+# Read from the env on each call, like EXPERIMENT_POST_WINDOW
+# above; production sets it in .env and restarts.
+POST_GAP_PROFILE_ENV = "POST_GAP_PROFILE"
+
+# (low_seconds, high_seconds, base_weight_percent) per bucket.
+HUMAN_GAP_BUCKETS = (
+    (35 * 60, 60 * 60, 25),     # rapat
+    (60 * 60, 110 * 60, 40),    # normal
+    (110 * 60, 180 * 60, 25),   # longgar
+    (180 * 60, 300 * 60, 10),   # jeda panjang
+)
+HUMAN_MIN_GAP_SECONDS = HUMAN_GAP_BUCKETS[0][0]    # 35 menit
+HUMAN_MAX_GAP_SECONDS = HUMAN_GAP_BUCKETS[-1][1]   # 5 jam
+
+# Light per-session weight shifts (spec §4.3): mornings (asia
+# 07:00-12:00 WIB) run slightly tighter, late evening (us_late
+# 21:00-24:00) looser. Sessions not listed use the base weights.
+# There is no 00:00-06:00 session under quiet hours (§4.4); the
+# "night" session (00:00-07:00) keeps base weights for the
+# 06:00-07:00 shoulder.
+HUMAN_SESSION_WEIGHTS = {
+    "asia": (35, 42, 18, 5),
+    "us_late": (15, 35, 35, 15),
+}
+
+
+def post_gap_profile() -> str:
+    """ "human" only when POST_GAP_PROFILE says so, else "legacy"."""
+    raw = (os.environ.get(POST_GAP_PROFILE_ENV) or "").strip().lower()
+    return "human" if raw == "human" else "legacy"
+
+
+def _human_post_delay(session: str) -> int:
+    weights = HUMAN_SESSION_WEIGHTS.get(
+        session, tuple(bucket[2] for bucket in HUMAN_GAP_BUCKETS))
+    low, high, _weight = random.choices(
+        HUMAN_GAP_BUCKETS, weights=weights, k=1)[0]
+    return int(random.uniform(low, high))
+
+
+def get_post_delay(session: str = None) -> int:
+    """Get randomized delay based on current session.
+
+    Legacy profile: session base ±15% jitter clamped to
+    900-1200s, exactly as before. Human profile (§4.3): one
+    bucket drawn by session-shifted weights, uniform inside the
+    bucket; never below 35 minutes. `session` defaults to the
+    current WIB session and exists for tests/callers that already
+    know it."""
+    if session is None:
+        session = get_current_session()
+    if post_gap_profile() == "human":
+        return _human_post_delay(session)
     base = SESSION_BASE_DELAYS.get(session, 3600)
     jitter = random.uniform(0.85, 1.15)  # ±15% jitter
     delay = int(base * jitter)

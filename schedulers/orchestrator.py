@@ -19,7 +19,13 @@ from processors.normalize import normalize_token
 from processors.classify import classify
 from processors.score import score_token
 from processors.dedupe import is_duplicate, mark_posted, clear_old_entries
-from processors.draft_scoring import pick_winner, score_draft
+from processors.angle import select_angle
+from processors.draft_scoring import (
+    pick_winner,
+    score_draft,
+    score_draft_editorial,
+)
+from processors.textshape import SIMILARITY_THRESHOLD, max_similarity
 from prompts.styles import (
     card_type_angle,
     derive_stance,
@@ -29,7 +35,10 @@ from prompts.styles import (
 )
 from prompts.reactions import advance_variant, draw_reaction, record_reaction_used
 from generators import post_generator as _post_gen
-from generators.post_generator import extract_closing_question, generate_longform, generate_post
+from generators.post_generator import extract_closing_question, generate_longform, generate_post, select_title_pattern
+from generators.shortpost import recent_devices, record_device_use
+from storage.post_history import record_post as add_to_recent
+from storage.published_texts import recent_published, record_published_text
 from schedulers import banner as _banner
 from schedulers import experiment as _experiment
 from schedulers.card_renderer import CardRenderError, render_card
@@ -49,7 +58,13 @@ from config import (
     DRAFT_POOL_SIZE,
     SCHEDULE_BUFFER_MAX,
     ABSTAIN_THRESHOLD,
+    LONGFORM_MAX_PER_DAY,
+    MAX_POOL_ROUNDS_PER_DAY,
+    MIN_PUBLISH_GAP_SECONDS,
     PROMPT_VERSION,
+    REBUILD_ANGLES,
+    REBUILD_SCORING,
+    REBUILD_SIMILARITY,
     VISUALS_ENABLED,
 )
 from schedulers.timing import (
@@ -58,9 +73,14 @@ from schedulers.timing import (
     get_post_delay,
     get_current_session,
     in_experiment_window,
+    in_quiet_hours,
     next_experiment_window_start,
+    quiet_end,
+    quiet_hours_active,
+    seconds_until_quiet_end,
+    shift_out_of_quiet,
 )
-from storage.post_counter import can_post, DAILY_POST_LIMIT, get_today_posts, get_seconds_until_reset
+from storage.post_counter import can_post, DAILY_POST_LIMIT, get_last_published_at, get_reset_window_key, get_today_posts, get_seconds_until_reset
 import logging_config
 from storage.persistent_queue import PersistentQueue
 from storage.scheduled_post_queue import ScheduledPostQueue
@@ -94,12 +114,23 @@ def has_daily_quota(queued: int) -> bool:
 
 
 def can_post_now(min_interval: int = 10):
-    """Check if we can post now (min_interval seconds between posts)"""
+    """Check if we can post now (min_interval seconds between posts).
+
+    Publish-gap floor (rebuild spec §4.6): the effective interval
+    is max(min_interval, MIN_PUBLISH_GAP_SECONDS) and the last
+    publish time is the newer of the in-memory deque and the
+    persisted post_counter stamp, so the floor holds across
+    restarts and backlog pile-ups. With the floor off (0) this is
+    the legacy 10s rate limit, now also restart-surviving."""
+    floor = max(min_interval, MIN_PUBLISH_GAP_SECONDS or 0)
     now = time.time()
-    if _post_times:
-        last_post = _post_times[-1]
-        if now - last_post < min_interval:
-            return False, min_interval - (now - last_post)
+    last_post = _post_times[-1] if _post_times else None
+    persisted = get_last_published_at()
+    if persisted is not None and (last_post is None
+                                  or persisted > last_post):
+        last_post = persisted
+    if last_post is not None and now - last_post < floor:
+        return False, floor - (now - last_post)
     return True, 0
 
 
@@ -312,6 +343,37 @@ class Draft:
     visual: "str | None" = None
     hypothesis: str = ""
     variable_tested: str = ""
+    # Rebuild content layer (spec §5/§8.3): the code-selected
+    # angle and (longform) title pattern. None when REBUILD_ANGLES
+    # is off. Distinct from `angle` above, which is the echoed
+    # opening-angle/reaction name.
+    rebuild_angle: "str | None" = None
+    title_pattern: "str | None" = None
+
+
+def _rebuild_angle_for(token, snapshot):
+    """The candidate's angle (rebuild spec §5.1), or None when
+    REBUILD_ANGLES is off. Anti-collapse reads the published
+    ledger's angles (recorded winner-only at schedule time under
+    REBUILD_SIMILARITY; without it the ledger carries no angles
+    and selection is the raw priority table)."""
+    if not REBUILD_ANGLES:
+        return None
+    recent_angles = [u.get("angle")
+                     for u in recent_devices(limit=20)]
+    return select_angle(token, snapshot, recent_angles)
+
+
+def _rebuild_title_pattern():
+    """The article title pattern (rebuild spec §8.3), or None
+    when REBUILD_ANGLES is off. Rotation reads the published
+    ledger's last longform pattern."""
+    if not REBUILD_ANGLES:
+        return None
+    recent = [u.get("title_pattern")
+              for u in recent_devices(limit=20)
+              if u.get("fmt") == "longform"]
+    return select_title_pattern(recent)
 
 
 def prepare_draft(token, category, scores, reaction=None, memory=None,
@@ -348,7 +410,10 @@ def prepare_draft(token, category, scores, reaction=None, memory=None,
     experiment.current_day_plan (None when inactive) and `mode` its
     mode (derived from the plan when not passed). When a plan is
     present: deep-signal forces the longform path with
-    require_question=True; pulse/contrarian/onchain go through
+    require_question=True, but only while the daily longform cap
+    has room (rebuild spec §4.2 — the rotation used to bypass the
+    cap and force ~2/7 of all posts into articles; at cap the
+    draft falls to short instead); pulse/contrarian/onchain go through
     generate_post(mode=mode) with closing_question=True; a short
     draft whose visual requires an image is forced through the
     snapshot + card-type selection exactly as the fmt=="image" path
@@ -356,8 +421,9 @@ def prepare_draft(token, category, scores, reaction=None, memory=None,
     "none", IMAGE_FALLBACK). When day_plan is None every mode
     branch is skipped and behaviour is byte-identical to today.
     """
+    format_counts = get_format_counts()
     fmt, justification = select_post_format_with_reason(
-        token, category, scores, get_format_counts())
+        token, category, scores, format_counts)
     symbol = token.get("symbol", "?")
     snapshot = None
 
@@ -374,7 +440,16 @@ def prepare_draft(token, category, scores, reaction=None, memory=None,
         hypothesis = day_plan.get("hypothesis", "") or ""
         variable_tested = day_plan.get("variable_tested", "") or ""
         if mode == "deep-signal":
-            fmt = "longform"
+            if (format_counts.get("longform", 0) or 0) \
+                    < LONGFORM_MAX_PER_DAY:
+                fmt = "longform"
+            else:
+                # Cap full: the experiment rotation must not bypass
+                # LONGFORM_MAX_PER_DAY (rebuild spec §4.2).
+                fmt = "short"
+                audit_logger.info(
+                    f"LONGFORM_CAP|{symbol}|deep-signal|"
+                    f"cap={LONGFORM_MAX_PER_DAY}")
         elif mode in ("pulse", "contrarian", "onchain") \
                 and fmt == "longform":
             # The day's format is a short mode, never long-form.
@@ -444,11 +519,21 @@ def prepare_draft(token, category, scores, reaction=None, memory=None,
         # coverless. The justification is the editorial angle the
         # pack carries; memory is the pre-formatted MEMORY block.
         snapshot = build_snapshot(token)
+        # Rebuild angle + title pattern (spec §5/§8.3): selected
+        # once per candidate, passed only when REBUILD_ANGLES is
+        # on so the flag-off call is byte-identical.
+        rebuild_angle = _rebuild_angle_for(token, snapshot)
+        title_pattern = _rebuild_title_pattern()
+        longform_extra = {}
+        if REBUILD_ANGLES:
+            longform_extra = {"angle": rebuild_angle,
+                              "title_pattern": title_pattern}
         result = generate_longform(token, category, scores,
                                    snapshot=snapshot,
                                    justification=justification,
                                    memory=memory,
-                                   require_question=(mode == "deep-signal"))
+                                   require_question=(mode == "deep-signal"),
+                                   **longform_extra)
         if result is None:
             print(f"  ⚠️ Long-form failed for ${symbol}, falling back to short text")
             audit_logger.info(f"LONGFORM_FALLBACK|{symbol}|{category}|generate_failed")
@@ -479,12 +564,15 @@ def prepare_draft(token, category, scores, reaction=None, memory=None,
                         fmt = "image"
                         fallback_closing_question = True
             snapshot_dict = snapshot_dict_for_prompt(token, snapshot)
+            fallback_extra = ({"angle": rebuild_angle}
+                              if REBUILD_ANGLES else {})
             generated = generate_post(token, category, scores,
                                       reaction=reaction, memory=memory,
                                       snapshot=snapshot, snapshot_dict=snapshot_dict,
                                       avoid_openers=avoid_openers,
                                       card_type=fallback_card_type,
-                                      closing_question=fallback_closing_question)
+                                      closing_question=fallback_closing_question,
+                                      **fallback_extra)
             if generated is None:
                 return None
             return Draft(content=generated["post"], fmt=fmt, title=None, token=token,
@@ -494,7 +582,8 @@ def prepare_draft(token, category, scores, reaction=None, memory=None,
                          snapshot=snapshot, card_type=fallback_card_type,
                          mode=mode, visual=visual,
                          hypothesis=hypothesis,
-                         variable_tested=variable_tested)
+                         variable_tested=variable_tested,
+                         rebuild_angle=rebuild_angle)
         title, content = result
         # Long-form articles carry no opener reaction; the tentative
         # draw (if any) is discarded with the draft's reaction slot.
@@ -508,7 +597,9 @@ def prepare_draft(token, category, scores, reaction=None, memory=None,
                      research_pack=meta.get("research_pack"),
                      mode=mode, visual=visual,
                      hypothesis=hypothesis,
-                     variable_tested=variable_tested)
+                     variable_tested=variable_tested,
+                     rebuild_angle=rebuild_angle,
+                     title_pattern=title_pattern)
 
     # Image posts generate from the snapshot-enriched token copy so
     # the prompt carries the same derived numbers the card shows,
@@ -532,6 +623,13 @@ def prepare_draft(token, category, scores, reaction=None, memory=None,
         closing_question = True
 
     snapshot_dict = snapshot_dict_for_prompt(gen_token, snapshot)
+    # Rebuild angle (spec §5.1): selected once per candidate from
+    # the snapshot-enriched token; passed only when REBUILD_ANGLES
+    # is on so the flag-off call is byte-identical. Plain short
+    # candidates carry no snapshot, so volume-ratio rules fire
+    # only when the token itself carries volume_ratio_7d.
+    rebuild_angle = _rebuild_angle_for(gen_token, snapshot)
+    short_extra = {"angle": rebuild_angle} if REBUILD_ANGLES else {}
     generated = generate_post(gen_token, category, scores,
                               opening_angle=opening_angle,
                               closing_question=closing_question,
@@ -540,7 +638,8 @@ def prepare_draft(token, category, scores, reaction=None, memory=None,
                               avoid_openers=avoid_openers,
                               card_type=card_type,
                               mode=(mode if mode in ("pulse", "contrarian",
-                                                    "onchain") else None))
+                                                    "onchain") else None),
+                              **short_extra)
     if generated is None:
         return None
     return Draft(content=generated["post"], fmt=fmt, title=None, token=token,
@@ -550,7 +649,8 @@ def prepare_draft(token, category, scores, reaction=None, memory=None,
                  angle=generated.get("angle") or reaction_name,
                  mode=mode, visual=visual,
                  hypothesis=hypothesis,
-                 variable_tested=variable_tested)
+                 variable_tested=variable_tested,
+                 rebuild_angle=rebuild_angle)
 
 
 def finalize_draft(draft):
@@ -725,6 +825,55 @@ _PROCESSOR_SLEEP_CAP = 1800
 _COLLECTOR_SLEEP_CAP = 900
 _POOL_EMPTY_BACKOFF = 60
 
+# Pool-round budget + abstain backoff (rebuild spec §4.7). Rounds
+# are counted per 07:00 WIB reset window; over MAX_POOL_ROUNDS_PER_DAY
+# the processor sleeps to the next window instead of burning draft
+# generation. Consecutive abstain/empty rounds back off on the
+# ladder below, reset by a scheduled post. Both levers are active
+# only while the budget env is set (>0): at the code default 0 the
+# legacy fixed 60s empty-round backoff is unchanged. State is
+# in-memory — a restart starts a fresh count for the window, which
+# can only overshoot the churn budget, never a posting cap.
+_POOL_BACKOFF_LADDER = (60, 180, 300, 600)
+_pool_round_state = {"window_key": None, "rounds": 0,
+                     "consecutive_empty": 0}
+
+
+def _roll_pool_window():
+    """Reset the round counters when the 07:00 window rolls."""
+    key = get_reset_window_key()
+    if _pool_round_state["window_key"] != key:
+        _pool_round_state["window_key"] = key
+        _pool_round_state["rounds"] = 0
+        _pool_round_state["consecutive_empty"] = 0
+
+
+def _pool_budget_exhausted() -> bool:
+    if not MAX_POOL_ROUNDS_PER_DAY:
+        return False
+    _roll_pool_window()
+    return _pool_round_state["rounds"] >= MAX_POOL_ROUNDS_PER_DAY
+
+
+def _record_pool_round(scheduled: bool):
+    _roll_pool_window()
+    _pool_round_state["rounds"] += 1
+    if scheduled:
+        _pool_round_state["consecutive_empty"] = 0
+    else:
+        _pool_round_state["consecutive_empty"] += 1
+
+
+def _pool_empty_backoff() -> int:
+    """Seconds to wait after an abstain/empty round. Legacy fixed
+    60s while the round budget is off; ladder 60->180->300->600
+    on consecutive empty rounds while it is on (§4.7)."""
+    if not MAX_POOL_ROUNDS_PER_DAY:
+        return _POOL_EMPTY_BACKOFF
+    step = min(max(_pool_round_state["consecutive_empty"] - 1, 0),
+               len(_POOL_BACKOFF_LADDER) - 1)
+    return _POOL_BACKOFF_LADDER[step]
+
 
 def _chain_time(last_time, current_time, delay):
     """Chain a new post after the last scheduled one; fall back to
@@ -836,6 +985,26 @@ def _record_scheduled_post(symbol, angle, card_type, content,
         logger.warning(f"posts.csv write failed for ${symbol}: {e}")
 
 
+def _record_published(symbol, fmt, title, content, angle=None,
+                      title_pattern=None):
+    """Winner-only published recording (rebuild spec §7.4/§8.4):
+    the extended device/image-family ledger entry, the published
+    text for similarity/novelty, and the in-memory history — all
+    at schedule time, the commitment point, so pool losers never
+    pollute any of them. Caller gates on REBUILD_SIMILARITY.
+    Best-effort: a recording failure never breaks scheduling."""
+    text = (f"{title}\n\n{content}"
+            if fmt == "longform" and title else content)
+    try:
+        record_device_use(content, symbol, angle=angle, fmt=fmt,
+                          title_pattern=title_pattern)
+        record_published_text(fmt, text, symbol, angle=angle)
+        add_to_recent(text)
+    except Exception as e:
+        logger.warning(f"published recording failed for "
+                       f"${symbol}: {e}")
+
+
 def _schedule_winner(worker_id, draft, hook, scheduled_queue):
     """Finalize + schedule the pool winner: render, chain the time,
     record every commitment (format cap, dedupe, memory, reaction,
@@ -852,6 +1021,12 @@ def _schedule_winner(worker_id, draft, hook, scheduled_queue):
         # Experiment window: the post may only go out 07:30-09:30
         # WIB — clamp the chained time into the window.
         scheduled_time = clamp_to_experiment_window(scheduled_time)
+    if quiet_hours_active():
+        # Quiet hours (rebuild spec §4.4): a chained time inside
+        # quiet shifts to quiet end + the distributed gap already
+        # drawn above — never a pile-up at exactly 06:00:00.
+        scheduled_time = shift_out_of_quiet(scheduled_time,
+                                            delay_seconds=delay)
     session = get_current_session()
     provider, _model = _provider_meta()
     scheduled_queue.add_post(
@@ -885,6 +1060,15 @@ def _schedule_winner(worker_id, draft, hook, scheduled_queue):
             banner_style = (_banner.LAST_BANNER_STYLE or {}).get("style")
             if banner_style:
                 csv_card_type = f"banner:{banner_style}"
+    # Rebuild angle (spec §5.1): the published angle lands in the
+    # posts.csv variable_tested column and the audit log, so the
+    # distribution is verifiable from logs. It takes the column
+    # over the experiment variable while REBUILD_ANGLES is on.
+    csv_variable = draft.variable_tested or ""
+    if REBUILD_ANGLES and draft.rebuild_angle:
+        csv_variable = draft.rebuild_angle
+        audit_logger.info(
+            f"ANGLE|{symbol}|{draft.rebuild_angle}|{fmt}")
     _record_scheduled_post(symbol, draft.angle or draft.reaction,
                            csv_card_type, content, format=fmt,
                            prompt_version=(ARTICLE_PROMPT_VERSION
@@ -892,7 +1076,7 @@ def _schedule_winner(worker_id, draft, hook, scheduled_queue):
                                            else PROMPT_VERSION),
                            mode=draft.mode or "",
                            hypothesis=draft.hypothesis or "",
-                           variable_tested=draft.variable_tested or "")
+                           variable_tested=csv_variable)
     # Scheduling is the commitment point for the per-format daily
     # caps, the dedupe record, the post memory, the reaction deck,
     # the variant rotation, and the news catalyst: losers record
@@ -907,6 +1091,12 @@ def _schedule_winner(worker_id, draft, hook, scheduled_queue):
     for stub in token.get("news_article_keys") or []:
         if isinstance(stub, dict):
             mark_news_used(stub, symbol)
+    # Published ledger + similarity history (rebuild spec
+    # §7.4/§8.4): winner only, at schedule time.
+    if REBUILD_SIMILARITY:
+        _record_published(symbol, fmt, title, content,
+                          angle=draft.rebuild_angle,
+                          title_pattern=draft.title_pattern)
     wait_min = (scheduled_time - current_time) / 60
     print(f"  ✍️ P{worker_id}: {symbol} → {draft.category} [{fmt}] "
           f"scheduled in {wait_min:.1f} min")
@@ -918,10 +1108,81 @@ def _schedule_winner(worker_id, draft, hook, scheduled_queue):
     return True
 
 
-def run_pool_round(worker_id, scheduled_queue=None):
+def _score_pool_drafts(drafts, recent_openers):
+    """Score pool drafts, logging DRAFT_SCORED / DRAFT_REJECTED
+    per draft. Returns [(draft, hook, DraftScore)] for the drafts
+    that survive.
+
+    Flag-off: the legacy 45/30/25 score_draft and log format,
+    exactly. REBUILD_SCORING: the editorial scorer (spec §6) with
+    its §7 hard rejections — rejected drafts leave the pool, no
+    regeneration. REBUILD_SIMILARITY alone: legacy scoring plus
+    the similarity hard reject against published texts (§7.3),
+    so the levers roll back independently. Published texts and
+    the ledger are read once per round, only when a rebuild flag
+    needs them."""
+    scored = []
+    ledger = None
+    published_by_group = None
+    if REBUILD_SCORING or REBUILD_SIMILARITY:
+        ledger = recent_devices(limit=20)
+        published_by_group = {
+            group: [e["text"] for e in recent_published(fmt=group)]
+            for group in ("short", "longform")}
+    for draft, hook in drafts:
+        symbol = draft.token['symbol']
+        group = "longform" if draft.fmt == "longform" else "short"
+        similarity_text = (
+            f"{draft.title}\n\n{draft.content}"
+            if draft.fmt == "longform" and draft.title
+            else draft.content)
+        if REBUILD_SCORING:
+            result = score_draft_editorial(
+                draft.content, draft.token, draft.total_score,
+                snapshot=draft.snapshot,
+                angle=draft.rebuild_angle, fmt=draft.fmt,
+                title=draft.title,
+                published_texts=published_by_group[group],
+                ledger=ledger,
+                similarity_text=similarity_text)
+        else:
+            result = score_draft(draft.content, draft.token,
+                                 draft.total_score, recent_openers,
+                                 draft.snapshot)
+            if result is not None and REBUILD_SIMILARITY:
+                sim = max_similarity(
+                    similarity_text, published_by_group[group])
+                if sim > SIMILARITY_THRESHOLD:
+                    audit_logger.info(
+                        f"DRAFT_REJECTED|{symbol}|"
+                        f"{draft.reaction or '-'}|"
+                        f"similarity:{sim:.3f}")
+                    continue
+        if result is None:
+            audit_logger.info(
+                f"DRAFT_REJECTED|{symbol}|"
+                f"{draft.reaction or '-'}|validate_failed")
+            continue
+        hard_reject = getattr(result, "hard_reject", None)
+        if hard_reject:
+            audit_logger.info(
+                f"DRAFT_REJECTED|{symbol}|"
+                f"{draft.reaction or '-'}|{hard_reject}")
+            continue
+        audit_logger.info(
+            f"DRAFT_SCORED|{symbol}|"
+            f"{draft.reaction or '-'}|{result.total:.1f}|"
+            f"{result.components_str()}")
+        scored.append((draft, hook, result))
+    return scored
+
+
+def _run_pool_round_once(worker_id, scheduled_queue=None):
     """One JIT pool round: collect -> draft -> score -> schedule the
-    winner. Returns True when a post was scheduled. Serialized by
-    _pool_lock: at most one round runs at a time.
+    winner. Returns (scheduled, counted): counted is False for
+    the pre-check exits (daily limit, quota, buffer full) that
+    never reach candidate collection, so they do not burn the
+    §4.7 round budget. Serialized by _pool_lock.
 
     Rate-limit early-exit: when a draft call hits a 429, the loop
     stops immediately and the winner is picked from the drafts
@@ -932,7 +1193,7 @@ def run_pool_round(worker_id, scheduled_queue=None):
     with _pool_lock:
         queue = scheduled_queue or ScheduledPostQueue()
         if not can_post():
-            return False
+            return False, False
         if experiment_window_active() and not has_daily_quota(
                 queue.get_post_count()):
             # JIT quota gate (window only): with DAILY_POST_LIMIT=1
@@ -942,15 +1203,15 @@ def run_pool_round(worker_id, scheduled_queue=None):
             audit_logger.info(
                 f"QUOTA_FULL|jit|posted={get_today_posts()}|"
                 f"queued={queue.get_post_count()}")
-            return False
+            return False, False
         if queue.get_post_count() >= SCHEDULE_BUFFER_MAX:
-            return False
+            return False, False
         pool_size = DRAFT_POOL_SIZE
         candidates = _collect_candidates(worker_id, pool_size)
         if not candidates:
             print(f"  📭 P{worker_id}: pool round, no candidates")
             audit_logger.info("POOL_EMPTY|no_candidates")
-            return False
+            return False, True
         drafts = []
         rate_limited = False
         # The avoid-list (5 most recent scheduled openers) is fetched
@@ -994,48 +1255,150 @@ def run_pool_round(worker_id, scheduled_queue=None):
             reason = "rate_limited" if rate_limited else "all_drafts_failed"
             print(f"  📭 P{worker_id}: pool round empty ({reason})")
             audit_logger.info(f"POOL_EMPTY|{reason}")
-            return False
-        if pool_size == 1:
+            return False, True
+        scored_drafts = None
+        if pool_size == 1 and not (REBUILD_SCORING
+                                   or REBUILD_SIMILARITY):
             # Single-draft pool: skip scoring, finalize directly.
             winner, winner_hook = drafts[0]
         else:
-            recent = recent_openers
-            scored_drafts = []
-            for draft, hook in drafts:
-                result = score_draft(draft.content, draft.token,
-                                     draft.total_score, recent,
-                                     draft.snapshot)
-                if result is None:
-                    audit_logger.info(
-                        f"DRAFT_REJECTED|{draft.token['symbol']}|"
-                        f"{draft.reaction or '-'}|validate_failed")
-                    continue
-                audit_logger.info(
-                    f"DRAFT_SCORED|{draft.token['symbol']}|"
-                    f"{draft.reaction or '-'}|{result.total:.1f}|"
-                    f"{result.components_str()}")
-                scored_drafts.append((draft, hook, result))
+            # Pool-size-1 under a rebuild flag still scores, so
+            # the §7 hard rejections apply; the abstain threshold
+            # does not (pool-1 semantics preserved below).
+            scored_drafts = _score_pool_drafts(drafts, recent_openers)
             if not scored_drafts:
                 print(f"  📭 P{worker_id}: pool round empty (all_rejected)")
                 audit_logger.info("POOL_EMPTY|all_rejected")
-                return False
+                return False, True
             # Abstain: when even the best draft is weak, schedule
-            # nothing — a quiet round beats a weak post. The next
-            # round proceeds normally (no sleep change).
+            # nothing — a quiet round beats a weak post. The
+            # processor backs off per _pool_empty_backoff (§4.7).
             best_total = max(s.total for _, _, s in scored_drafts)
-            if best_total < ABSTAIN_THRESHOLD:
+            if pool_size > 1 and best_total < ABSTAIN_THRESHOLD:
                 print(f"  🙅 P{worker_id}: pool round abstains "
                       f"(best {best_total:.1f} < {ABSTAIN_THRESHOLD})")
                 audit_logger.info(
                     f"POOL_ABSTAIN|best={best_total:.1f}|"
                     f"threshold={ABSTAIN_THRESHOLD}|"
                     f"n_drafts={len(scored_drafts)}")
-                return False
+                return False, True
             winner, winner_hook, _ = scored_drafts[pick_winner(
                 [s for _, _, s in scored_drafts])]
+        # Mixed-pool cap enforcement (rebuild spec §4.2): a longform
+        # winner while today's article cap is already full falls to
+        # the best short draft in the same round instead of dropping
+        # the round. The fallback still has to clear the abstain
+        # threshold; with no qualifying short the round abstains.
+        if winner.fmt == "longform" and (
+                (get_format_counts().get("longform", 0) or 0)
+                >= LONGFORM_MAX_PER_DAY):
+            shorts = [(d, h, s) for d, h, s in (scored_drafts or [])
+                      if d.fmt == "short"
+                      and s.total >= ABSTAIN_THRESHOLD]
+            if shorts:
+                best_short = max(shorts, key=lambda item: item[2].total)
+                print(f"  📰 P{worker_id}: longform cap full, "
+                      f"falling to best short "
+                      f"${best_short[0].token['symbol']}")
+                audit_logger.info(
+                    f"LONGFORM_CAP|{winner.token['symbol']}|"
+                    f"pool_winner|fallback="
+                    f"{best_short[0].token['symbol']}")
+                winner, winner_hook = best_short[0], best_short[1]
+            else:
+                print(f"  🙅 P{worker_id}: pool round abstains "
+                      f"(longform cap full, no qualifying short)")
+                audit_logger.info(
+                    f"POOL_ABSTAIN|longform_cap|"
+                    f"cap={LONGFORM_MAX_PER_DAY}")
+                return False, True
         print(f"  🏆 P{worker_id}: pool winner ${winner.token['symbol']} "
               f"({len(drafts)}/{len(candidates)} drafts)")
-        return _schedule_winner(worker_id, winner, winner_hook, queue)
+        return _schedule_winner(worker_id, winner, winner_hook, queue), True
+
+
+
+def run_pool_round(worker_id, scheduled_queue=None):
+    """One JIT pool round; True when a post was scheduled.
+
+    Wraps _run_pool_round_once with the §4.7 accounting: attempted
+    rounds count toward the per-window budget and the consecutive
+    abstain/empty streak that drives the backoff ladder."""
+    scheduled, counted = _run_pool_round_once(worker_id, scheduled_queue)
+    if counted:
+        _record_pool_round(scheduled)
+    return scheduled
+
+def _drop_quiet_queue(scheduled_queue) -> int:
+    """Quiet hours (§4.4): drop queued drafts due before quiet
+    ends — their market data is stale by morning, and the 90-min
+    stale-drop would remove them anyway; dropping explicitly at
+    quiet start makes it logged and order-independent. No-op
+    outside quiet hours. Returns the number dropped."""
+    end = quiet_end()
+    if end is None:
+        return 0
+    dropped = scheduled_queue.delete_posts_scheduled_before(
+        end.timestamp())
+    if dropped:
+        print(f"  🌙 Dropped {dropped} queued post(s) due in quiet hours")
+        audit_logger.info(f"QUIET_DROPPED|{dropped}")
+    return dropped
+
+
+def _processor_quiet_sleep(scheduled_queue) -> bool:
+    """Processor quiet enforcement (§4.4): during quiet hours drop
+    the due-in-quiet queue, then sleep until quiet end plus a
+    0-20 min jitter so the first morning round never starts at
+    exactly 06:00:00. Returns True when it slept (caller loops)."""
+    if not in_quiet_hours():
+        return False
+    _drop_quiet_queue(scheduled_queue)
+    wait = seconds_until_quiet_end() + random.uniform(0, 20 * 60)
+    end = quiet_end()
+    print(f"  🌙 Quiet hours, processor sleeping {wait / 60:.0f} min "
+          f"(quiet ends {end.strftime('%H:%M')} WIB + jitter)")
+    audit_logger.info(
+        f"QUIET_SLEEP|until={end.strftime('%Y-%m-%d %H:%M')}|"
+        f"wait={int(wait)}")
+    stop_flag.wait(timeout=max(1.0, wait))
+    return True
+
+
+def _poster_quiet_hold(scheduled_queue) -> bool:
+    """Poster quiet enforcement (§4.4): during quiet hours hold
+    WITHOUT claiming — rows scheduled after quiet end stay queued,
+    rows due inside quiet are dropped (QUIET_DROPPED). Sleep is
+    bounded to 1h slices and interruptible, like the experiment
+    window hold. Returns True when it held (caller loops)."""
+    if not in_quiet_hours():
+        return False
+    _drop_quiet_queue(scheduled_queue)
+    end = quiet_end()
+    wait = seconds_until_quiet_end()
+    print(f"  🌙 Quiet hours, poster holding until "
+          f"{end.strftime('%H:%M')} WIB")
+    audit_logger.info(f"QUIET_HOLD|until={end.strftime('%Y-%m-%d %H:%M')}")
+    stop_flag.wait(timeout=max(1.0, min(wait, 3600)))
+    return True
+
+
+def _processor_pool_budget_sleep() -> bool:
+    """Round-budget enforcement (§4.7): over budget, sleep until
+    the next 07:00 WIB reset window instead of generating more
+    drafts. Interruptible via stop_flag. Returns True when it
+    slept (caller loops)."""
+    if not _pool_budget_exhausted():
+        return False
+    wait = get_seconds_until_reset()
+    print(f"  🛑 Pool-round budget reached "
+          f"({_pool_round_state['rounds']}/{MAX_POOL_ROUNDS_PER_DAY}), "
+          f"sleeping {wait / 3600:.1f}h until reset...")
+    audit_logger.info(
+        f"POOL_BUDGET|rounds={_pool_round_state['rounds']}|"
+        f"max={MAX_POOL_ROUNDS_PER_DAY}|sleep={wait}")
+    stop_flag.wait(timeout=max(1.0, wait))
+    return True
 
 
 def processor_worker_jit(worker_id: int):
@@ -1046,16 +1409,25 @@ def processor_worker_jit(worker_id: int):
     scheduled_queue = ScheduledPostQueue()
     while not stop_flag.is_set():
         try:
+            # Quiet hours first: no generation overnight, and the
+            # due-in-quiet queue drops at quiet start even when the
+            # daily limit is also reached.
+            if _processor_quiet_sleep(scheduled_queue):
+                continue
             if check_and_sleep():
                 break
             if scheduled_queue.get_post_count() >= SCHEDULE_BUFFER_MAX:
                 _sleep_until_next_post(scheduled_queue, _PROCESSOR_SLEEP_CAP)
                 continue
+            if _processor_pool_budget_sleep():
+                continue
             if not run_pool_round(worker_id, scheduled_queue):
-                # Empty round (no candidates, all drafts failed, or
-                # rate-limited): back off so a dry queue or a
-                # throttled provider doesn't hot-loop.
-                stop_flag.wait(timeout=_POOL_EMPTY_BACKOFF)
+                # Empty/abstain round (no candidates, all drafts
+                # failed, rate-limited, or below threshold): back
+                # off so a dry queue or a throttled provider doesn't
+                # hot-loop. Legacy fixed 60s; §4.7 ladder while the
+                # round budget is on.
+                stop_flag.wait(timeout=_pool_empty_backoff())
                 continue
             time.sleep(random.uniform(2, 5))
         except Exception as e:
@@ -1196,6 +1568,14 @@ def processor_worker(worker_id: int):
 
                         mark_posted(token["symbol"], cat, hook, market_cap)
 
+                        # Published ledger (rebuild spec §7.4):
+                        # the pre-JIT path records at its schedule
+                        # point too; the angle is not carried by
+                        # prepare_post's tuple, so it records None.
+                        if REBUILD_SIMILARITY:
+                            _record_published(token["symbol"], fmt,
+                                              title, post)
+
                         wait_min = (scheduled_time - current_time) / 60
                         print(f"  ✍️ P{worker_id}: {token['symbol']} → {cat} [{fmt}] scheduled in {wait_min:.1f} min")
 
@@ -1235,12 +1615,21 @@ def poster_worker():
         try:
             if check_and_sleep():
                 break
-            
-            # Rate limit check
+
+            # Quiet hours (§4.4): hold without claiming overnight.
+            # Before the stale-drop so QUIET_DROPPED, not
+            # STALE_DROPPED, accounts for due-in-quiet drafts.
+            if _poster_quiet_hold(scheduled_queue):
+                continue
+
+            # Rate limit / publish-gap floor (§4.6): hold WITHOUT
+            # claiming until the floor is met; the row stays queued.
+            # Sleep in <=60s interruptible slices (the floor can be
+            # 35 min, far longer than the legacy 10s limit).
             can_post_now_flag, wait_time = can_post_now(10)
             if not can_post_now_flag:
-                print(f"  ⏳ Rate limit: waiting {wait_time:.0f}s...")
-                time.sleep(wait_time)
+                print(f"  ⏳ Publish gap: waiting {wait_time:.0f}s...")
+                stop_flag.wait(timeout=min(wait_time, 60))
                 continue
             
             # Drop stale due posts (>90 min past scheduled time) at

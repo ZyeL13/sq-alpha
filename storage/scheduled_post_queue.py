@@ -271,6 +271,22 @@ class ScheduledPostQueue:
                 "last_post": row[2]
             }
 
+    def delete_posts_scheduled_before(self, epoch_seconds: float):
+        """Delete every post scheduled before `epoch_seconds`;
+        returns how many rows were deleted. Used by quiet hours
+        (rebuild spec §4.4): drafts due before quiet ends are
+        dropped at quiet start instead of publishing stale in the
+        morning."""
+        with self._lock:
+            conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            cursor = conn.execute(
+                "DELETE FROM scheduled_posts WHERE scheduled_time < ?",
+                (epoch_seconds,))
+            deleted = cursor.rowcount
+            conn.commit()
+            conn.close()
+            return deleted
+
     def delete_old_posts(self, max_age_seconds: int = 3600):
         """Delete posts that are older than max_age_seconds (default 1 hour)"""
         with self._lock:

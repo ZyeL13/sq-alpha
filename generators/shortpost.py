@@ -111,7 +111,13 @@ except ImportError:  # pragma: no cover - non-Unix platforms
     fcntl = None
 
 import llm
-from config import CACHE_DIR, SHORTFORM_LONG_FORMAT_MAX_TOKENS
+from config import (
+    CACHE_DIR,
+    REBUILD_ANGLES,
+    REBUILD_SCORING,
+    REBUILD_SIMILARITY,
+    SHORTFORM_LONG_FORMAT_MAX_TOKENS,
+)
 from generators.content_brain import shortpost_brain_block as \
     _shortpost_brain_block
 from generators.notes import insert_ticker
@@ -122,6 +128,13 @@ from generators.quality_gate import (
 )
 from llm import generate
 from processors.draft_scoring import _token_numbers, find_unmatched_numbers
+from processors.textshape import (
+    anchor_classes,
+    classify_image_family,
+    classify_opening_word,
+    opening_class,
+    sentence_count,
+)
 from prompts.styles import insufficient_insight
 from storage.post_history import record_post as add_to_recent
 
@@ -142,6 +155,99 @@ SHORTPOST_MAX_NUMBERS = 2
 # excluded). WARNING: the owner's own example rewrites are 21
 # words each and predate the floor — they fail it as written.
 SHORTPOST_MIN_WORDS = 25
+# Minimalist floor (rebuild spec §5.2/§13.4, zyel approved
+# 15 Dec 2026): one sentence cannot carry 25 words without
+# padding against the angle's own restraint, so Minimalist notes
+# floor at 18 — only when the angle is minimalist AND
+# REBUILD_ANGLES is on; every other angle keeps 25. The fixture
+# leg measures whether 18 reads too thin.
+MINIMALIST_MIN_WORDS = 18
+
+# Angle contracts (rebuild spec §5.2): one 40-60 word prompt block
+# per angle, inserted only when an angle is assigned (REBUILD_
+# ANGLES on); with no angle the prompt is byte-identical to the
+# pre-rebuild prompt. The sentence target replaces "One line, two
+# at most" (spec §8.1) — the 84%-two-sentences frame is broken by
+# contract, not by exhortation.
+#
+# Iteration (15 Dec 2026, fixture leg 1): the first contracts
+# traded the image for contrast/number compliance — winners
+# carried no image family (6/6) and retry hit 65.7% on mangled
+# second figures. The lens framing below now states the angle is
+# a lens, not a format, requires one human image (territories
+# named, worn hands/crowd excluded), and caps the note at ONE
+# exact-copy figure with everything else in words — the wiring-
+# leg lesson that second-figure encouragement is pure cost.
+ANGLE_LENS_FRAMING = (
+    "ANGLE — the lens for this note, not a format. The note "
+    "stays an Unwritten Note: one fact, one human image, the "
+    "meaning unsaid. Give the fact an image to live in, drawn "
+    "from ordinary life: a threshold, a guest, a promise, a "
+    "debt, a queue, a tide. Choose it for this fact, never "
+    "from habit, and never hands or a crowd. Name the range "
+    "differently each time; ceiling and band are not defaults. "
+    "Figures: at most one figure in the whole note, copied "
+    "exactly from the DATA, sign included; a volume figure is "
+    "shortened with its unit letter, $95M, never the raw digit "
+    "string and never the letter dropped. Write everything "
+    "else in words. Zero figures is fine when the image "
+    "carries the fact.")
+ANGLE_SENTENCE_LINES = {
+    "observer": "Two sentences.",
+    "contrarian": "Two or three sentences.",
+    "skeptic": "Three short sentences.",
+    "minimalist": "One sentence only.",
+    "structuralist": "One or two sentences.",
+}
+ANGLE_CONTRACTS = {
+    "observer": (
+        "ANGLE CONTRACT (Observer): Write two sentences. The "
+        "first carries the single most specific fact inside its "
+        "image; the second lets the image settle, or sets beside "
+        "it the fact that complicates it, in words. No verdict, "
+        "no lesson, no summary. The reader finishes the note; "
+        "you only leave it where it can be found."),
+    "contrarian": (
+        "ANGLE CONTRACT (Contrarian): Write two or three "
+        "sentences. Place two facts that do not agree side by "
+        "side: the move against the volume, the headline against "
+        "the tape, or this token against Bitcoin. Let only one "
+        "side carry a figure; name the other in words. The "
+        "image holds the disagreement. The last sentence "
+        "withholds the conclusion."),
+    "skeptic": (
+        "ANGLE CONTRACT (Skeptic): Write three short sentences. "
+        "State the claim first, in words: the catalyst, or the "
+        "price pressed against the edge of its range. Then state "
+        "what the tape has not shown yet, with an absence marker "
+        "such as 'no sign of' or 'nothing yet shows'. Close on "
+        "the image of what is missing. Never invent a cause."),
+    "minimalist": (
+        "ANGLE CONTRACT (Minimalist): Write one sentence only. "
+        "One fact, at most one figure, one image, then stop. Do "
+        "not add a second clause to explain the first, and do "
+        "not reach for a comparison the fact does not need. The "
+        "restraint is the note: what is left out carries the "
+        "meaning, and the image carries the rest."),
+    "structuralist": (
+        "ANGLE CONTRACT (Structuralist): Write one or two "
+        "sentences about the shape of the market, not the "
+        "direction of the price: where the price sits in its "
+        "range, how wide that range is, how heavy turnover is "
+        "against the token's size. Name the shape in words, "
+        "never as a cited figure, and give the shape an image "
+        "to stand in."),
+}
+# Opening-class ban phrasing (spec §8.2): the class that opened
+# >=3 of the last 5 published short posts is named in the prompt.
+OPENING_BAN_PHRASES = {
+    "a_an": "'A ...' or 'An ...'",
+    "the": "'The ...'",
+    "pronoun": "a pronoun (It, This, That, There)",
+    "number": "a figure",
+    "verb": "a bare verb",
+    "other_noun": "a plain noun subject",
+}
 # The em dash (U+2014) reads as slop — hard-banned from model
 # output (8 Dec 2026). Scope is the em dash ONLY: the hyphen "-"
 # and en dash "–" (U+2013) are not banned. The ban covers the
@@ -171,6 +277,13 @@ SHORTPOST_MAX_ATTEMPTS = 3
 # the fallback shape, always allowed.
 DEVICE_LEDGER_WINDOW = 3
 MAX_STORED_DEVICES = 5
+# Published-ledger depth under REBUILD_SIMILARITY (rebuild spec
+# §8.4): entries are recorded winner-only at schedule time and
+# kept 20 deep so the angle anti-collapse (last 10), anchor ban
+# (last 10), opening ban (last 5) and structure variety (last 5)
+# windows all read real published history. Flag-off recording
+# keeps the legacy depth of 5 exactly.
+MAX_STORED_PUBLISHED = 20
 DEFAULT_DEVICE_STORE_PATH = os.path.join(
     CACHE_DIR, "shortpost_devices.json")
 
@@ -301,17 +414,30 @@ def _load_device_ledger(path: str) -> list:
             and isinstance(u.get("closing_key"), str)]
 
 
-def recent_devices(path=None, limit: int = MAX_STORED_DEVICES) -> list:
-    """Recent short-post devices, most recent last (each
-    {"device", "opening_key", "closing_key", "symbol", "ts"})."""
+def recent_devices(path=None, limit=None) -> list:
+    """Recent ledger entries, most recent last. Legacy entries
+    carry {"device", "opening_key", "closing_key", "symbol",
+    "ts"}; rebuild entries (recorded winner-only at schedule
+    time under REBUILD_SIMILARITY) add the §8.4 fields. Default
+    limit follows the flag: 20 published deep under
+    REBUILD_SIMILARITY, the legacy 5 otherwise."""
     path = path or DEFAULT_DEVICE_STORE_PATH
+    if limit is None:
+        limit = (MAX_STORED_PUBLISHED if REBUILD_SIMILARITY
+                 else MAX_STORED_DEVICES)
     return _load_device_ledger(path)[-limit:]
 
 
-def record_device_use(post: str, symbol: str, path=None) -> None:
+def record_device_use(post: str, symbol: str, path=None,
+                      angle=None, fmt=None,
+                      title_pattern=None) -> None:
     """Record one post's device + opening + closing keys,
-    keeping only the last 5. File errors are logged and
-    swallowed: recording must never break a publish.
+    keeping only the last 5 (20 under REBUILD_SIMILARITY, where
+    the entry also carries the §8.4 published-ledger fields:
+    image_family, angle, sentence_count, opening_class,
+    anchor_classes, plus fmt/title_pattern for the title
+    rotation). File errors are logged and swallowed: recording
+    must never break a publish.
 
     The read-modify-write runs under an exclusive lock on a
     sidecar file (<path>.lock) and the write is atomic (temp
@@ -331,6 +457,24 @@ def record_device_use(post: str, symbol: str, path=None) -> None:
         "symbol": symbol,
         "ts": time.time(),
     }
+    # Extended published-ledger schema (rebuild spec §8.4) only
+    # on the rebuild path — flag-off entries stay byte-identical
+    # to the legacy schema. Explicit metadata (angle/fmt/pattern
+    # from _schedule_winner) also opts in.
+    extended = (REBUILD_SIMILARITY or angle is not None
+                or fmt is not None or title_pattern is not None)
+    if extended:
+        entry.update({
+            "image_family": classify_image_family(post),
+            "angle": angle,
+            "sentence_count": sentence_count(post),
+            "opening_class": opening_class(post),
+            "anchor_classes": list(anchor_classes(post)),
+            "fmt": fmt,
+            "title_pattern": title_pattern,
+        })
+    keep = (MAX_STORED_PUBLISHED if REBUILD_SIMILARITY
+            else MAX_STORED_DEVICES)
     tmp_path = f"{path}.{os.getpid()}.tmp"
     lock_f = None
     try:
@@ -339,7 +483,7 @@ def record_device_use(post: str, symbol: str, path=None) -> None:
             fcntl.flock(lock_f.fileno(), fcntl.LOCK_EX)
         uses = _load_device_ledger(path)
         uses.append(entry)
-        uses = uses[-MAX_STORED_DEVICES:]
+        uses = uses[-keep:]
         with open(tmp_path, "w") as f:
             json.dump(uses, f)
         os.replace(tmp_path, path)
@@ -489,7 +633,8 @@ def _prompt_facts(token, snapshot_dict, hide_btc=False) -> list:
 
 def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
                            category=None, used_devices=None,
-                           hide_btc=False) -> str:
+                           hide_btc=False, angle=None,
+                           opening_ban=None) -> str:
     """The dedicated short-post prompt (v3, 7 Dec 2026 — The
     Unwritten Notes): identity + the A-E working method + hard
     rules + data. One call only. No example outputs in the prompt
@@ -510,7 +655,14 @@ def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
     behaves), never from its name. The DATA facts builder, the
     device-ledger append block and the avoid-openers block are
     unchanged; the {btc_rule_if_banned} placeholder maps to the
-    existing hide_btc branch (the btc_rule variable)."""
+    existing hide_btc branch (the btc_rule variable).
+
+    Rebuild (spec §5.2/§8.1/§8.2): `angle` inserts the angle
+    contract, swaps the sentence target, and (Minimalist only)
+    lowers the word floor in the prompt to match the validator;
+    `opening_ban` names the opening class that opened >=3 of the
+    last 5 published short posts. Both default to None, which
+    keeps the prompt byte-identical to the pre-rebuild prompt."""
     symbol = (token or {}).get("symbol", "?")
     facts = "\n".join(_prompt_facts(token, snapshot_dict,
                                     hide_btc=hide_btc))
@@ -525,8 +677,16 @@ def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
             "- Bitcoin: mention it only when the token's "
             "divergence from Bitcoin IS the note. Never "
             "open with a Bitcoin comparison by default.\n")
+    sentence_line = ANGLE_SENTENCE_LINES.get(
+        angle, "One line, two at most.")
+    word_floor = (MINIMALIST_MIN_WORDS if angle == "minimalist"
+                  else SHORTPOST_MIN_WORDS)
+    contract_block = ""
+    if angle in ANGLE_CONTRACTS:
+        contract_block = (ANGLE_LENS_FRAMING + "\n\n"
+                          + ANGLE_CONTRACTS[angle] + "\n\n")
     prompt = (
-        "Write one Unwritten Note as Zyel. One line, two at most. "
+        f"Write one Unwritten Note as Zyel. {sentence_line} "
         "The market fact is the scaffolding; the meaning is left "
         "unwritten. The reader must be able to tell WHICH token "
         "this is from its nature (what it is, what it tracks, how "
@@ -550,11 +710,13 @@ def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
         "or the fact, never on the lesson.\n"
         "E. Test it: a stranger should get a mood; a reader who "
         "checks the chart should get the meaning.\n\n"
+        + contract_block +
         "HARD RULES (the post is rejected if any fails):\n"
         "- At most 280 characters including the ticker; keep your "
         "reply under 265 characters, one paragraph only, no "
         "headings, labels, explanations, or commentary.\n"
-        "- At least 25 words in your reply. A note shorter than "
+        f"- At least {word_floor} words in your reply. "
+        "A note shorter than "
         "that has no room for both the fact and the image — write "
         "the full observation, do not pad with filler.\n"
         "- Never use the em dash (—). Use a comma, a period, or "
@@ -610,6 +772,13 @@ def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
                     if u.get("opening_key")]
         closings = [u.get("closing_key") for u in recent
                     if u.get("closing_key")]
+        # Image families (rebuild spec §8.4): named only when the
+        # ledger entries carry them (recorded winner-only under
+        # REBUILD_SIMILARITY), so legacy entries keep the prompt
+        # byte-identical.
+        families = sorted({u.get("image_family") for u in recent
+                           if u.get("image_family") not in
+                           (None, "none")})
         lines = []
         if devices:
             lines.append("devices: " + ", ".join(devices))
@@ -617,6 +786,8 @@ def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
             lines.append("openings: " + "; ".join(openings))
         if closings:
             lines.append("closings: " + "; ".join(closings))
+        if families:
+            lines.append("image families: " + ", ".join(families))
         if lines:
             prompt += (
                 "\n\nRecently used — do not reuse any of these:\n"
@@ -625,6 +796,11 @@ def build_shortpost_prompt(token, snapshot_dict, avoid_openers=None,
         prompt += (
             "\n\nDo not open like any of these recent posts:\n"
             + "\n".join(f"- {opener}" for opener in avoid_openers))
+    if opening_ban in OPENING_BAN_PHRASES:
+        prompt += (
+            "\n\nOpening shape: do not open with "
+            f"{OPENING_BAN_PHRASES[opening_ban]} — that shape "
+            "opened too many recent notes. Open differently.")
     return prompt
 
 
@@ -690,7 +866,7 @@ def _bare_matches(value: float, matchable: dict) -> bool:
 
 
 def validate_shortpost(post, symbol, token=None, snapshot=None,
-                       snapshot_dict=None, used=None):
+                       snapshot_dict=None, used=None, angle=None):
     """Validate a finished short post (ticker already inserted).
     Returns (True, cleaned_text) or (False, reason). Every check
     is deterministic in code — length, structure, phrases, and
@@ -709,7 +885,18 @@ def validate_shortpost(post, symbol, token=None, snapshot=None,
     <number>') is rejected when any of the last
     DEVICE_LEDGER_WINDOW entries opened with the same shape —
     the shape, not the verb, so 'It rose' after 'It jumped'
-    is a reuse while 'It sat near the top' is not."""
+    is a reuse while 'It sat near the top' is not.
+
+    Rebuild additions (extra rejections only, each behind its
+    flag; the factual checks below are untouched): under
+    REBUILD_SIMILARITY the image family may not repeat within
+    the last 3 published (image_family_reused:<family>, spec
+    §8.4); under REBUILD_SCORING an anchor-phrase class present
+    in >=3 of the last 10 published is temporarily banned
+    (anchor_banned:<class>, spec §7.2); under REBUILD_ANGLES a
+    Minimalist note floors at 18 words instead of 25 (§5.2).
+    Ledger entries recorded before the rebuild carry none of the
+    new fields and trigger none of these checks."""
     if not post or not post.strip():
         return False, "empty"
     if "\n" in post:
@@ -759,6 +946,28 @@ def validate_shortpost(post, symbol, token=None, snapshot=None,
         ckey = closing_key(text)
         if ckey and ckey in {u.get("closing_key") for u in recent}:
             return False, "closing_reused"
+        # Image-family window (rebuild spec §8.4): the family may
+        # not repeat within the last 3 published. "none" is never
+        # a reuse. Only entries recorded under REBUILD_SIMILARITY
+        # carry image_family, so the legacy ledger cannot fire it.
+        if REBUILD_SIMILARITY:
+            family = classify_image_family(text)
+            if family != "none" and family in {
+                    u.get("image_family") for u in recent}:
+                return False, f"image_family_reused:{family}"
+        # Anchor temporary ban (rebuild spec §7.2): a class in
+        # >=3 of the last 10 published is banned until the window
+        # slides past it. Counts read the ledger's recorded
+        # anchor_classes; legacy entries carry none.
+        if REBUILD_SCORING:
+            window = [u for u in used[-10:] if isinstance(u, dict)]
+            counts = {}
+            for entry in window:
+                for cls in entry.get("anchor_classes") or []:
+                    counts[cls] = counts.get(cls, 0) + 1
+            for cls in anchor_classes(text):
+                if counts.get(cls, 0) >= 3:
+                    return False, f"anchor_banned:{cls}"
     lowered = text.lower()
     for label in SECTION_LABELS:
         if re.search(rf"\b{re.escape(label)}\b", lowered):
@@ -804,7 +1013,13 @@ def validate_shortpost(post, symbol, token=None, snapshot=None,
     if EM_DASH in text:
         return False, "em_dash"
     words = body.split()
-    if len(words) < SHORTPOST_MIN_WORDS:
+    # Minimalist floor 18 (rebuild spec §5.2): only with the
+    # angle assigned AND REBUILD_ANGLES on; otherwise 25 exactly
+    # as before.
+    word_floor = (MINIMALIST_MIN_WORDS
+                  if angle == "minimalist" and REBUILD_ANGLES
+                  else SHORTPOST_MIN_WORDS)
+    if len(words) < word_floor:
         return False, f"too_short_words:{len(words)}"
     return True, text
 
@@ -827,7 +1042,7 @@ def _shortpost_fact_summary(token, snapshot_dict) -> str:
     return "; ".join(parts) or "no snapshot numbers"
 
 
-def _retry_hint(failure_note: str) -> str:
+def _retry_hint(failure_note: str, angle=None) -> str:
     """Retry hint for a validation failure, naming the required
     rewrite explicitly. A reuse failure needs more than "fix ONLY
     that": revised run 1 showed the model answering a
@@ -857,10 +1072,27 @@ def _retry_hint(failure_note: str) -> str:
                 "\"and\" instead — and keep the observation intact.")
     if failure_note.startswith("too_short_words"):
         # Polish (8 Dec 2026): the note needs the full
-        # observation, not padding.
-        return ("Your note was under 25 words. Write the full "
-                "observation — at least 25 words — with the fact "
-                "and the image both in it; do not pad with filler.")
+        # observation, not padding. Minimalist floors at 18
+        # under REBUILD_ANGLES (rebuild spec §5.2).
+        floor = (MINIMALIST_MIN_WORDS
+                 if angle == "minimalist" and REBUILD_ANGLES
+                 else SHORTPOST_MIN_WORDS)
+        return (f"Your note was under {floor} words. Write the "
+                f"full observation — at least {floor} words — "
+                "with the fact and the image both in it; do not "
+                "pad with filler.")
+    if failure_note.startswith("image_family_reused"):
+        # Iteration (15 Dec 2026): keep an image in the note —
+        # dropping it was the fixture leg's voice collapse.
+        family = failure_note.split(":", 1)[1]
+        return (f"That image family ({family}) was used in a "
+                "recent note. Rewrite with a different image, "
+                "from another family, and keep the same fact.")
+    if failure_note.startswith("anchor_banned"):
+        cls = failure_note.split(":", 1)[1]
+        return (f"The phrase family '{cls}' is worn out in "
+                "recent notes. Say the same thing in different "
+                "words; do not use that phrasing.")
     if failure_note.startswith(
             ("device_reused", "opening_reused",
              "closing_reused")):
@@ -880,12 +1112,30 @@ def _retry_hint(failure_note: str) -> str:
         # tell it to preserve the sign or omit the
         # figure, per the owner's direction.
         detail = failure_note.split(":", 1)[1]
-        return (f"Drop the figure(s) {detail} — they are "
+        hint = (f"Drop the figure(s) {detail} — they are "
                 "not in the DATA as written. If a figure "
                 "in the DATA is negative, preserve its "
                 "minus sign or omit the figure entirely. "
                 "Use only figures from the DATA above; do "
                 "not invent numbers or percentages.")
+        if angle is not None:
+            # Iteration (15 Dec 2026): give the model the exit
+            # ramp — one exact-copy figure or none. Angle path
+            # only; the legacy hint stays byte-identical.
+            hint += (" Simplest fix: rewrite with at most one "
+                     "figure copied exactly from the DATA, or "
+                     "with no figures at all, in words.")
+        return hint
+    if failure_note.startswith("too_many_numbers") \
+            and angle is not None:
+        # Iteration (15 Dec 2026): previously fell through to
+        # "Fix ONLY that", which named neither the cap nor the
+        # fix. Angle path only, as above.
+        return ("Your last attempt cited too many figures. "
+                "Rewrite with at most one figure, copied "
+                "exactly from the DATA, and put everything "
+                "else in words, or use no figures at all and "
+                "let the image carry the fact.")
     return "Fix ONLY that."
 
 
@@ -893,9 +1143,34 @@ def _retry_hint(failure_note: str) -> str:
 # Generation (the full production path for one short post).
 # ----------------------------------------------------------------
 
+def _opening_ban(used):
+    """The opening class to ban in the prompt (rebuild spec
+    §8.2): a class that opened >=3 of the last 5 published short
+    posts. Longform ledger entries are excluded (article openings
+    are structurally different); legacy entries without a format
+    count as short. Class comes from the recorded opening_class,
+    else from the stored opening key's first word."""
+    recent = [u for u in (used or [])
+              if isinstance(u, dict)
+              and u.get("fmt") != "longform"][-5:]
+    counts = {}
+    for entry in recent:
+        cls = entry.get("opening_class")
+        if not cls:
+            key_words = (entry.get("opening_key") or "").split()
+            cls = classify_opening_word(
+                key_words[0] if key_words else "")
+        counts[cls] = counts.get(cls, 0) + 1
+    for cls, count in counts.items():
+        if count >= 3:
+            return cls
+    return None
+
+
 def generate_shortpost(token, category, scores, snapshot=None,
                        snapshot_dict=None, avoid_openers=None,
-                       device_store_path=None, providers=None):
+                       device_store_path=None, providers=None,
+                       angle=None):
     """Generate one short post through the full production path.
 
     Returns {"event", "fact", "interpretation", "angle", "post"}
@@ -912,6 +1187,12 @@ def generate_shortpost(token, category, scores, snapshot=None,
     providers (default SHORTPOST_PROVIDER_ORDER): the explicit
     try-list for this path — DeepSeek first (thinking OFF),
     then Luna, then Groq. Articles never use this list.
+
+    angle (rebuild spec §5): the code-selected angle, passed by
+    prepare_draft only when REBUILD_ANGLES is on. It steers the
+    prompt contract + sentence target + Minimalist word floor,
+    and enables the opening-class prompt ban (§8.2). None keeps
+    the pre-rebuild prompt and validation exactly.
     """
     symbol = token.get("symbol", "?")
     skip_reason = insufficient_insight(token, scores)
@@ -934,11 +1215,16 @@ def generate_shortpost(token, category, scores, snapshot=None,
         u.get("device")
         for u in used[-DEVICE_LEDGER_WINDOW:]
         if isinstance(u, dict)}
-    prompt = build_shortpost_prompt(token, snapshot_dict,
-                                    avoid_openers=avoid_openers,
-                                    category=category,
-                                    used_devices=used,
-                                    hide_btc=hide_btc)
+    prompt = build_shortpost_prompt(
+        token, snapshot_dict,
+        avoid_openers=avoid_openers,
+        category=category,
+        used_devices=used,
+        hide_btc=hide_btc,
+        angle=angle,
+        opening_ban=(_opening_ban(used)
+                     if angle is not None and REBUILD_ANGLES
+                     else None))
     failure_note = None
     post = None
     for attempt in range(1, SHORTPOST_MAX_ATTEMPTS + 1):
@@ -961,7 +1247,7 @@ def generate_shortpost(token, category, scores, snapshot=None,
             #   validation, and a bare name mid-body is never
             #   checked — the failure can never be produced, so the
             #   hint could never fire.
-            hint = _retry_hint(failure_note)
+            hint = _retry_hint(failure_note, angle=angle)
             current_prompt = (
                 prompt + "\n\nYour previous reply failed validation: "
                 f"{failure_note}. {hint} Reply with the finished "
@@ -990,7 +1276,7 @@ def generate_shortpost(token, category, scores, snapshot=None,
         candidate = insert_ticker(content, symbol)
         ok, result = validate_shortpost(candidate, symbol, token,
                                         snapshot, snapshot_dict,
-                                        used=used)
+                                        used=used, angle=angle)
         if ok:
             post = result
             break
@@ -1002,13 +1288,20 @@ def generate_shortpost(token, category, scores, snapshot=None,
         audit_logger.info(f"GENERATE_FAILED_SHORTPOST|{symbol}|"
                           f"{category}|reason={failure_note}")
         return None
-    if is_similar_to_recent(post):
-        print("  🔄 Short post too similar to recent, skipping...")
-        audit_logger.info(f"REJECTED_SHORTPOST|{symbol}|{category}|"
-                          "too_similar")
-        return None
-    add_to_recent(post)
-    record_device_use(post, symbol, path=device_store_path)
+    # Rebuild (spec §7.3/§7.4): under REBUILD_SIMILARITY the
+    # similarity check runs at pool scoring against published
+    # texts, and recording happens winner-only at schedule time
+    # — pool losers no longer pollute the ledger/history. The
+    # legacy in-memory check + generate-time recording stay
+    # exactly as before when the flag is off.
+    if not REBUILD_SIMILARITY:
+        if is_similar_to_recent(post):
+            print("  🔄 Short post too similar to recent, skipping...")
+            audit_logger.info(f"REJECTED_SHORTPOST|{symbol}|{category}|"
+                              "too_similar")
+            return None
+        add_to_recent(post)
+        record_device_use(post, symbol, path=device_store_path)
     meta = llm.last_call_meta or {}
     audit_logger.info(
         f"GENERATED_SHORTPOST|{symbol}|{category}|{len(post)}_chars"
