@@ -20,6 +20,7 @@ from prompts.styles import (
 )
 from config import (LONGFORM_MAX_TOKENS, LONGFORM_REPAIR_MAX_TOKENS,
                     LONGFORM_TARGET_WORDS, NOTES_ENABLED, PROMPT_VERSION,
+                    REBUILD_SCORING, REBUILD_SIMILARITY,
                     SHORTFORM_LONG_FORMAT_MAX_TOKENS, SHORTPOST_ENABLED)
 from generators.json_validate import (ARTICLE_FIELDS, collect_article_failures,
                                       parse_json_reply,
@@ -88,6 +89,131 @@ if not audit_logger.handlers:
     audit_handler = logging.FileHandler('logs/post_audit.log')
     audit_handler.setFormatter(logging.Formatter('%(asctime)s|%(message)s', datefmt='%Y-%m-%d %H:%M:%S'))
     audit_logger.addHandler(audit_handler)
+
+
+# Article angle contracts (rebuild spec §5.2): the same five
+# angles as the short-post contracts, expressed as emphasis over
+# the existing code-chosen arc/stance. D1-D7 are unchanged; the
+# angle only shifts where the weight sits. Inserted into the
+# article prompt only when prepare_draft assigns an angle
+# (REBUILD_ANGLES on); otherwise the prompt is byte-identical.
+ARTICLE_ANGLE_CONTRACTS = {
+    "observer": (
+        "ANGLE CONTRACT (Observer): Chronicle the session as it "
+        "happened, in order, and let the sequence carry the "
+        "meaning. Place the most specific fact beside the fact "
+        "that complicates it, without announcing what the pair "
+        "proves. The Conflict still argues both readings from "
+        "the same evidence; the emphasis stays on record, not "
+        "verdict."),
+    "contrarian": (
+        "ANGLE CONTRACT (Contrarian): Sharpen the Conflict "
+        "around the two facts that do not agree: the move "
+        "against the volume, the headline against the tape, or "
+        "this token against Bitcoin. Both readings must turn on "
+        "that same disagreement, named plainly with its figures. "
+        "Withhold the settlement; the Unwritten names what "
+        "would decide between the sides."),
+    "skeptic": (
+        "ANGLE CONTRACT (Skeptic): State the claim the session "
+        "arrives with, then keep returning to what the tape has "
+        "not shown yet. Use absence markers such as 'no sign "
+        "of' or 'nothing yet shows' where the record is silent, "
+        "and never invent a cause to fill the gap. The "
+        "cautious reading carries the emphasis; the positive "
+        "reading stays honest."),
+    "minimalist": (
+        "ANGLE CONTRACT (Minimalist): Take the short "
+        "Development band and keep every part at the lean end "
+        "of its range. One fact carries the article; supporting "
+        "figures enter only when the argument cannot stand "
+        "without them. Cut any sentence that restates the "
+        "stance in prettier words. Restraint is the emphasis, "
+        "not thinness."),
+    "structuralist": (
+        "ANGLE CONTRACT (Structuralist): Shift Hidden Context "
+        "toward the shape of the market: where the price sits "
+        "in its range, how wide that range is, and how heavy "
+        "turnover is against the token's size. Direction matters "
+        "less than structure here. Name the shape in words and "
+        "figures from the pack, and let the Conflict turn on it."),
+}
+
+# Title-pattern rotation (rebuild spec §8.3): code assigns one
+# pattern per article; the prompt instructs the model to follow
+# it (compliance is prompt-only, measured in the fixture leg —
+# the code-enforced part is the worn-title ban below). The same
+# pattern never runs twice consecutively: selection rotates to
+# the next pattern after the last published article's. Token
+# name spelled out, no ticker in the title (existing rule).
+TITLE_PATTERNS = (
+    ("without_x",
+     "<Token> <Verb> Without <X>, where X is a specific thing "
+     "from the research pack (never a generic 'explanation')"),
+    ("noun_behind",
+     "The <Noun> Behind <Token>'s <Move>"),
+    ("colon_tension",
+     "<Token>: <the tension in 3-5 words>"),
+    ("fact_dash",
+     "<a number-free fact> — <Token> <Verb>"),
+    ("does_not_show",
+     "What <Token>'s <Move> Does Not Show"),
+    ("verb_on_condition",
+     "<Token> <Verb> on <Condition>"),
+)
+
+
+def select_title_pattern(recent_patterns=None) -> str:
+    """Next title pattern in the rotation: the pattern after the
+    last published article's, so the same pattern never runs
+    twice consecutively. No history (or an unknown last pattern)
+    starts at the first pattern."""
+    names = [name for name, _ in TITLE_PATTERNS]
+    recent = [p for p in (recent_patterns or []) if p in names]
+    if not recent:
+        return names[0]
+    return names[(names.index(recent[-1]) + 1) % len(names)]
+
+
+# Worn-title ban (rebuild spec §7.2): the template titles the
+# audit measured (each of the first two was 7 of the last 25
+# titles). Checked after generate, before accept, under
+# REBUILD_SCORING; a hit routes into the existing multi-field
+# repair as a title-field failure (one repair call, D6 machinery)
+# instead of publishing the template again. Ban, not a frequency
+# cap: a cap only slows the same repetition. The list lives in
+# code + tests and can grow without a prompt change.
+WORN_TITLE_PATTERNS = (
+    ("holds_flat_amid",
+     re.compile(r"\b(?:holds?|held|holding)\s+flat\s+amid\b",
+                re.IGNORECASE)),
+    ("holds_flat",
+     re.compile(r"\b(?:holds?|held|holding)\s+flat\b",
+                re.IGNORECASE)),
+    ("unexplained_move",
+     re.compile(r"\bunexplained\s+(?:advance|decline|move|rise|"
+                r"fall|gain|drop|surge|slide|climb)\b",
+                re.IGNORECASE)),
+    ("amid_mixed_signals",
+     re.compile(r"\bamid\s+mixed\s+signals\b", re.IGNORECASE)),
+    ("mixed_signals",
+     re.compile(r"\bmixed\s+signals\b", re.IGNORECASE)),
+    ("without_named_explanation",
+     re.compile(r"\bwithout\s+an?\s+(?:named|clear)\s+explanation\b",
+                re.IGNORECASE)),
+    ("no_named_explanation",
+     re.compile(r"\bno\s+named\s+explanation\b", re.IGNORECASE)),
+)
+
+
+def worn_title_match(title) -> "str | None":
+    """The worn-pattern name a title matches, or None."""
+    if not title or not isinstance(title, str):
+        return None
+    for name, pattern in WORN_TITLE_PATTERNS:
+        if pattern.search(title):
+            return name
+    return None
 
 
 def _fmt_price(price: float) -> str:
@@ -594,7 +720,9 @@ def build_longform_prompt(token: Dict[str, Any], category: str,
                           research_pack: "dict | None" = None,
                           require_question: bool = False,
                           arc: "str | None" = None,
-                          allowed_metaphors: "list | None" = None) -> str:
+                          allowed_metaphors: "list | None" = None,
+                          angle: "str | None" = None,
+                          title_pattern: "str | None" = None) -> str:
     """Build the user prompt for one long-form article (Chronicles
     of the Market: the 5-part contract).
 
@@ -625,6 +753,12 @@ def build_longform_prompt(token: Dict[str, Any], category: str,
     precomputed arc / allowed-metaphor list (generate_longform does,
     so it can record the chosen metaphor on success); otherwise
     both are derived from the research pack here.
+
+    Rebuild (spec §5.2/§8.3): `angle` inserts the ANGLE CONTRACT
+    emphasis block over the arc/stance (D1-D7 unchanged);
+    `title_pattern` inserts the code-assigned title-pattern
+    instruction. Both default to None, which keeps the prompt
+    byte-identical to the pre-rebuild prompt.
     """
     import json as _json
 
@@ -661,6 +795,17 @@ def build_longform_prompt(token: Dict[str, Any], category: str,
                            "observation or impression ending with a period "
                            "— never a question, never a reader-directed "
                            "interrogative.")
+    angle_block = ""
+    if angle in ARTICLE_ANGLE_CONTRACTS:
+        angle_block = "\n" + ARTICLE_ANGLE_CONTRACTS[angle] + "\n"
+    title_block = ""
+    pattern_text = dict(TITLE_PATTERNS).get(title_pattern)
+    if pattern_text:
+        title_block = (
+            "\nTITLE PATTERN (code-assigned for this article — "
+            f"follow it): {pattern_text}. Spell out the token "
+            "name in the title; never put the ticker in the "
+            "title.\n")
 
     prompt = f"""You are writing a long-form market analysis article for Binance Square.
 
@@ -675,7 +820,7 @@ NARRATIVE FRAME (code-chosen from the data — this is the story; do not substit
 - About: {frame["about"]}
 - Do not force: {frame["do_not_force"]}
 HEADLINE VERB for a {chg:+.1f}% move: {verb}
-
+{angle_block}{title_block}
 RESEARCH PACK (JSON — cite ONLY numbers from here):
 {_json.dumps(pack, sort_keys=True, default=str)}{memory_block}
 
@@ -787,6 +932,10 @@ def _repair_field_for_reason(reason, article):
         return _FIELD_REPAIR_REASONS[reason]
     if reason == "stance_mismatch":
         return None
+    if reason.startswith("worn_title:"):
+        # Rebuild spec §7.2: a banned template title repairs as a
+        # title-field failure.
+        return "title"
     if reason.startswith("missing_list_catalogue:"):
         # D5: the catalogue lives in Hidden Context, same as the
         # unnamed-missing failure it refines.
@@ -1058,7 +1207,16 @@ def _field_block_instruction(field, reasons, article, token, pack):
     base = _FIELD_REPAIR_INSTRUCTIONS[field].format(verb=verb)
     extra = []
     for reason in reasons:
-        if reason.startswith("weighing_language:"):
+        if reason.startswith("worn_title:"):
+            pattern_name = reason.split(":", 1)[1]
+            extra.append(
+                f"The previous title used the worn template "
+                f"pattern '{pattern_name}'. Write a specific "
+                "title for THIS session; do not use 'Holds Flat "
+                "Amid', 'Unexplained Advance/Decline/Move', 'Amid "
+                "Mixed Signals', or 'Without a Named Explanation' "
+                "phrasing, or close variants of them.")
+        elif reason.startswith("weighing_language:"):
             phrase = reason.split(":", 1)[1]
             extra.append(
                 f"Remove the weighing construction '{phrase}'.")
@@ -1320,6 +1478,15 @@ def _validate_candidate(parsed, pack, symbol, category,
         if all(f[0] != text_failure[0] for f in failures):
             # Gate order: the text gate files under "6b", first.
             failures.insert(0, text_failure)
+    # Worn-title ban (rebuild spec §7.2, REBUILD_SCORING only):
+    # a template title is a title-field failure, repaired by the
+    # existing multi-field machinery. Checked on the same
+    # cashtag-stripped candidate the text gate saw.
+    if REBUILD_SCORING:
+        worn = worn_title_match(title_candidate)
+        if worn and all(not f[0].startswith("worn_title:")
+                        for f in failures):
+            failures.insert(0, (f"worn_title:{worn}", "6b", "title"))
     if failures:
         return None, failures, None
     # Impression check (require_question experiment): THE UNWRITTEN
@@ -1443,7 +1610,9 @@ def _is_structural_failfast(failures, article=None):
 def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, float],
                       snapshot=None, justification=None,
                       memory: "str | None" = None,
-                      require_question: bool = False) -> Optional[tuple[str, str]]:
+                      require_question: bool = False,
+                      angle: "str | None" = None,
+                      title_pattern: "str | None" = None) -> Optional[tuple[str, str]]:
     """Generate one long-form article as JSON. Returns (title, body)
     or None.
 
@@ -1506,7 +1675,9 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
     allowed = _allowed_metaphors(arc)
     prompt = build_longform_prompt(token, category, scores, research_pack=pack,
                                    require_question=require_question,
-                                   arc=arc, allowed_metaphors=allowed)
+                                   arc=arc, allowed_metaphors=allowed,
+                                   angle=angle,
+                                   title_pattern=title_pattern)
 
     article = None
     body = None
@@ -1816,7 +1987,13 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
         body = f"${symbol} " + body
     body = clean_redundant_symbol_references(body, symbol)
 
-    if is_similar_to_recent(title + "\n\n" + body):
+    # Rebuild (spec §7.3/§7.4): under REBUILD_SIMILARITY the
+    # similarity check runs at pool scoring against published
+    # texts and history recording happens winner-only at
+    # schedule time; the legacy in-memory check stays otherwise.
+    # Lead/metaphor recording below is unchanged either way.
+    if not REBUILD_SIMILARITY and is_similar_to_recent(
+            title + "\n\n" + body):
         print("  🔄 Long-form too similar to recent, skipping...")
         return None
 
@@ -1832,7 +2009,8 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
     if allowed:
         _record_metaphor_use(allowed[0])
 
-    add_to_recent(title + "\n\n" + body)
+    if not REBUILD_SIMILARITY:
+        add_to_recent(title + "\n\n" + body)
 
     # Long-form carries no opener angle: reset LAST_DRAFT_META so a
     # later schedule-time read cannot pick up a stale short-form angle.
@@ -1840,6 +2018,8 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
     LAST_DRAFT_META.clear()
     LAST_DRAFT_META.update({
         "angle": None,
+        "rebuild_angle": angle,
+        "title_pattern": title_pattern,
         "provider": meta.get("provider") or "",
         "model": meta.get("model") or "",
         "article": article,
@@ -1879,7 +2059,8 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
                   card_type: "str | None" = None,
                   mode: "str | None" = None,
                   notes_store_path: "str | None" = None,
-                  device_store_path: "str | None" = None) -> Optional[dict]:
+                  device_store_path: "str | None" = None,
+                  angle: "str | None" = None) -> Optional[dict]:
     """Generate one short-form post as a JSON dict.
 
     Returns {"event", "fact", "interpretation", "angle", "post"} or
@@ -1928,11 +2109,14 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
     # The insufficient-insight skip runs inside
     # generate_shortpost (logged as SKIPPED_SHORTPOST).
     if SHORTPOST_ENABLED:
+        # angle (rebuild spec §5) steers the dedicated short-post
+        # path only; the Notes/JSON paths below ignore it.
         post = generate_shortpost(token, category, scores,
                                   snapshot=snapshot,
                                   snapshot_dict=snapshot_dict,
                                   avoid_openers=avoid_openers,
-                                  device_store_path=device_store_path)
+                                  device_store_path=device_store_path,
+                                  angle=angle)
         if post is not None:
             meta = llm.last_call_meta or {}
             LAST_DRAFT_META.clear()
@@ -2114,13 +2298,14 @@ def generate_post(token: Dict[str, Any], category: str, scores: Dict[str, float]
     if f"${symbol}" not in content.upper():
         content = f"${symbol} " + content
 
-    # Check similarity with recent posts
-    if is_similar_to_recent(content):
-        print("  🔄 Post too similar to recent, skipping...")
-        return None
-
-    # Add to recent posts
-    add_to_recent(content)
+    # Check similarity with recent posts (legacy path; under
+    # REBUILD_SIMILARITY this runs at pool scoring instead and
+    # history recording moves to schedule time, spec §7.3/§7.4).
+    if not REBUILD_SIMILARITY:
+        if is_similar_to_recent(content):
+            print("  🔄 Post too similar to recent, skipping...")
+            return None
+        add_to_recent(content)
 
     # LAST_DRAFT_META: the drawn angle + the provider/model that
     # actually answered, for the per-post CSV log at schedule time.

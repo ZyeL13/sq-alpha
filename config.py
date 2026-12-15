@@ -43,6 +43,7 @@ REACTION_VARIANTS_FILE = f"{CACHE_DIR}/reaction_variants.json"
 # snapshot push); missing files degrade to no illustration.
 ILLUSTRATIONS_DIR = os.getenv(
     "ILLUSTRATIONS_DIR", os.path.join(BASE_DIR, "assets", "illustrations"))
+PUBLISHED_TEXTS_FILE = f"{CACHE_DIR}/published_texts.json"
 FIRST_SEEN_FILE = f"{CACHE_DIR}/first_seen.json"
 COINGECKO_CACHE_FILE = f"{CACHE_DIR}/coingecko_cache.json"
 LLM_CACHE_FILE = f"{CACHE_DIR}/llm_cache.json"
@@ -176,6 +177,28 @@ try:
 except ValueError:
     ABSTAIN_THRESHOLD = 50.0
 
+# Publish-gap floor (rebuild spec §4.6): minimum seconds between
+# two published posts, enforced poster-side so a backlog can never
+# burst-fire. Default 0 = off (legacy 10s rate limit only);
+# production sets 2100 (35 min, the cadence bucket floor).
+# Non-numeric or negative -> 0.
+try:
+    MIN_PUBLISH_GAP_SECONDS = max(
+        0, int(os.getenv("MIN_PUBLISH_GAP_SECONDS", "0")))
+except ValueError:
+    MIN_PUBLISH_GAP_SECONDS = 0
+
+# Pool-round budget (rebuild spec §4.7): max JIT pool rounds per
+# 07:00 WIB reset window, with the abstain backoff ladder
+# (60->180->300->600s) active while the budget is on. Default
+# 0 = unlimited (legacy fixed 60s empty-round backoff);
+# production sets 48. Non-numeric or negative -> 0.
+try:
+    MAX_POOL_ROUNDS_PER_DAY = max(
+        0, int(os.getenv("MAX_POOL_ROUNDS_PER_DAY", "0")))
+except ValueError:
+    MAX_POOL_ROUNDS_PER_DAY = 0
+
 # Step 1 (spec §5.4): max Coarena (Luna) calls sq-alpha makes per UTC
 # day. Call-count cap, not dollars — Luna's per-token price is not
 # published, so usage can't be priced at runtime. 100 = ~2x the
@@ -266,7 +289,14 @@ TOKEN_COOLDOWN_OVERRIDES = {
 }
 
 # ========== DAILY TARGET ==========
-DAILY_POST_TARGET = 10  # soft limit (generation stops here; hard limit above is the backstop)
+# Soft limit (generation stops here; DAILY_POST_LIMIT above is the
+# hard backstop). Env-able (rebuild spec §4.5: production sets 10,
+# same as the code default); a non-numeric value falls back to 10
+# instead of crashing the import, like DAILY_POST_LIMIT.
+try:
+    DAILY_POST_TARGET = int(os.getenv("DAILY_POST_TARGET", "10"))
+except ValueError:
+    DAILY_POST_TARGET = 10
 
 # ========== V3 (EDITORIAL + VISUAL) SETTINGS ==========
 # Phase 1 (2026-11-12): API plumbing for image posts + long-form
@@ -275,7 +305,13 @@ DAILY_POST_TARGET = 10  # soft limit (generation stops here; hard limit above is
 # and storage.format_counter). Caps are per-day format budgets for
 # the experiment split (6 text / 3 +image / 1 long-form targets);
 # a slot stays empty when no material justifies it.
-LONGFORM_MAX_PER_DAY = 1
+# Env-able (rebuild spec §4.2: production sets 2; code default
+# stays 1 so flag-off behaviour is unchanged). Read at import; a
+# .env change needs a container restart. Non-numeric -> default.
+try:
+    LONGFORM_MAX_PER_DAY = int(os.getenv("LONGFORM_MAX_PER_DAY", "1"))
+except ValueError:
+    LONGFORM_MAX_PER_DAY = 1
 IMAGE_MAX_PER_DAY = 3
 # Card style for image posts: "sketchnote" (default, Fase 3
 # notebook-paper card) or "plain" (dark V3 snapshot card).
@@ -396,6 +432,33 @@ PROMPT_VERSION = "json-v1"
 # Article experiment variable (article redesign, spec §4.2/§7):
 # stamped on long-form rows so they join to the article experiment.
 ARTICLE_PROMPT_VERSION = "article-v2"
+
+# ========== CONTENT REBUILD (spec 15 Dec 2026, §5-§8) ==========
+# Three independent levers, all default OFF (flag-off is exactly
+# the pre-rebuild behaviour); production enables them via .env.
+# Read at import; a .env change needs a container restart
+# (docker compose up -d, no rebuild).
+# - REBUILD_ANGLES: deterministic angle selection (processors/
+#   angle.py) + per-angle prompt contracts + title-pattern
+#   rotation. Off = prompts exactly as before.
+# - REBUILD_SCORING: editorial draft scoring (signal/specificity/
+#   novelty/angle-fit/structure minus anchor/title penalties) +
+#   score-based hard rejections (restatement proxy, >=2 anchor
+#   classes, anchor temporary ban, worn-title ban + repair).
+#   Off = the legacy 45/30/25 score and log format, exactly.
+# - REBUILD_SIMILARITY: char-3-gram similarity vs the last 20
+#   published posts of the same format (cache/published_texts.json)
+#   + the published ledger recorded winner-only at schedule time
+#   (device/image-family/angle/opening/title-pattern/anchors).
+#   Off = legacy generate-time recording + in-memory history.
+def _rebuild_flag(name):
+    return os.getenv(name, "false").strip().lower() not in (
+        "false", "0", "no", "off", "")
+
+
+REBUILD_ANGLES = _rebuild_flag("REBUILD_ANGLES")
+REBUILD_SCORING = _rebuild_flag("REBUILD_SCORING")
+REBUILD_SIMILARITY = _rebuild_flag("REBUILD_SIMILARITY")
 
 # ========== CLOSER SETTINGS ==========
 CLOSER_ENABLED = False  # True untuk aktif, False untuk mati

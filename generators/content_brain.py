@@ -39,7 +39,9 @@ _FALLBACK_SHORTPOST = (
     "never reuse an image from your recent notes.\n"
     "- Write figures as digits with their unit (20.6%, 2.4x), never "
     "spelled out; two figures at most, only from the DATA.\n"
-    "- Write \"seven-day\", never \"7-day\"."
+    "- Compare volume without a stock phrase: \"against its weekly "
+    "average\", \"heavier turnover than usual\", or the ratio alone. "
+    "Never \"seven-day\"/\"7-day\"."
 )
 _FALLBACK_ARTICLE = (
     "- Conflict hinge: name the one fact or figure both readings turn "

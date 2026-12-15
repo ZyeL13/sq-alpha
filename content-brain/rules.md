@@ -53,6 +53,15 @@ insight, not the template.
 - **Provider order (shipped 8 Dec):** DeepSeek (thinking OFF) > Luna >
   Groq for short posts. Articles stay Luna > Groq; DeepSeek never does
   articles.
+- **Volume comparison without a stock phrase** (rebuild spec §6,
+  15 Dec 2026): say "against its weekly average", "heavier turnover
+  than usual", or the ratio figure alone — never "seven-day"/"7-day".
+  The phrase measured 37% of short drafts (behaviour audit 15 Dec)
+  and is an anchor-phrase penalty class in editorial scoring; the
+  old digest line ("write seven-day, never 7-day") fought the
+  penalty. The "7" still counts as a number, so neither spelling is
+  used. Distilled into `distilled.md` §shortpost in the same commit
+  (curator rule).
 
 ## 3. Article rules — hard bans (shipped RULES, `post_generator.py` ~:716)
 
@@ -293,8 +302,9 @@ is fixed in code and measured.
   write a figure-free second sentence; retry hints ping-pong without
   converging (`too_many_numbers` 34 in the enrichment leg). The
   Groq-specific fix ("write seven-day, never 7-day" + per-sentence
-  budget) and the narrow-Groq-role decision are both still open (zyel's
-  call).
+  budget) is superseded by the §2 volume-comparison rule (15 Dec
+  2026: neither spelling); the narrow-Groq-role decision is still
+  open (zyel's call).
 - **"direct" device bucket — watch item.** Dominant in every leg
   (10–15/19). A post that fits no named device lands there; the ledger
   cannot tell a fresh `direct` opening from a stale one.
