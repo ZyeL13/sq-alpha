@@ -328,7 +328,7 @@ def _call_provider(provider: str, user_prompt: str, system_prompt: str,
     # timeout is tuned for Luna/Groq. Short posts run thinking OFF
     # (~10s), so 120s is headroom, not a wait. Timeout is
     # transport, not payload — it never changes what is sent.
-    timeout = 120 if provider == "deepseek" else 30
+    timeout = cfg.get("timeout", 120 if provider == "deepseek" else 30)
 
     current_backoff = backoff
 

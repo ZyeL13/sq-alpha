@@ -18,7 +18,8 @@ from prompts.styles import (
     select_post_format_with_reason,
     verb_for_change,
 )
-from config import (LONGFORM_MAX_TOKENS, LONGFORM_REPAIR_MAX_TOKENS,
+from config import (ARTICLE_QWEN4_ENABLED,
+                    LONGFORM_MAX_TOKENS, LONGFORM_REPAIR_MAX_TOKENS,
                     LONGFORM_TARGET_WORDS, NOTES_ENABLED, PROMPT_VERSION,
                     REBUILD_SCORING, REBUILD_SIMILARITY,
                     SHORTFORM_LONG_FORMAT_MAX_TOKENS, SHORTPOST_ENABLED)
@@ -1706,7 +1707,18 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
         is_repair = repair_fields is not None
         content = generate(current_prompt, system_prompt=REBATE_SYSTEM_CORE,
                            category=category, output_format="json",
-                           max_tokens=(LONGFORM_REPAIR_MAX_TOKENS
+                           # Temporary Qwen4 article switch (zyel,
+                           # 16 Dec 2026, Coarena 503): explicit
+                           # try-list confines Inferway to articles;
+                           # flag off = legacy weight rotation.
+                           # Repair budget doubles while on: Qwen4
+                           # reasoning eats the 2000 repair budget.
+                           providers=(["inferway_qwen4",
+                                       "coarena_luna", "groq"]
+                                      if ARTICLE_QWEN4_ENABLED
+                                      else None),
+                           max_tokens=((4000 if ARTICLE_QWEN4_ENABLED
+                                        else LONGFORM_REPAIR_MAX_TOKENS)
                                        if is_repair
                                        else LONGFORM_MAX_TOKENS),
                            # Prompts v3 section 3: long-form runs at
