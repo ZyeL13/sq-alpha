@@ -20,6 +20,18 @@ CMC_API_KEY        = os.getenv("CMC_API_KEY")
 DEEPSEEK_API_KEY   = os.getenv("DEEPSEEK_API_KEY")
 NVIDIA_NIM_API_KEY = os.getenv("NVIDIA_NIM_API_KEY")
 COARENA_API_KEY    = os.getenv("COARENA_API_KEY")
+INFERWAY_API_KEY   = os.getenv("INFERWAY_API_KEY")
+
+# Temporary article provider switch (zyel, 16 Dec 2026): while
+# Coarena (Luna) is in 503 maintenance, articles try Inferway
+# Qwen4 35B-A3B Uncensored first, then Luna, then Groq — an
+# explicit provider list in generate_longform, so short posts
+# and notes never see it. Default off = legacy weight rotation
+# (Luna > Groq). Revert when Coarena returns: set
+# ARTICLE_QWEN4_ENABLED=false in .env + recreate, no redeploy.
+ARTICLE_QWEN4_ENABLED = os.getenv(
+    "ARTICLE_QWEN4_ENABLED", "false").strip().lower() in (
+    "true", "1", "yes", "on")
 
 # ========== PATHS ==========
 BASE_DIR = os.path.dirname(__file__)
@@ -127,6 +139,32 @@ LLM_PROVIDERS = {
         "requests_per_minute": 30,
         "enabled": False,
         "weight": 4,
+    },
+    # Inferway Qwen4 35B-A3B Uncensored — TEMPORARY article
+    # provider while Coarena (Luna) is in 503 maintenance
+    # (zyel, 16 Dec 2026). Reasoning model: reasoning tokens
+    # come out of the same max_tokens budget (700 starved it
+    # with empty content in the x-alpha probe; 4000 worked) —
+    # articles pass LONGFORM_MAX_TOKENS=6000 per call, repairs
+    # 4000 while the flag is on. Free tier 2M tokens/day.
+    # enabled stays False ON PURPOSE (DeepSeek pattern): the
+    # default weight rotation (notes) must never pick it —
+    # generate_longform lists it explicitly behind
+    # ARTICLE_QWEN4_ENABLED, allow_disabled lets it through.
+    # Model id verified against GET /v1/models 16 Dec 2026.
+    "inferway_qwen4": {
+        "api_key": INFERWAY_API_KEY,
+        "api_url": "https://api.inferway.ai/v1/chat/completions",
+        "model": "qwen/qwen4-35b-a3b-uncensored",
+        "max_tokens": 6000,
+        "temperature": 0.6,
+        "top_p": 0.9,
+        "requests_per_minute": 10,
+        # Reasoning + ~450-word article can run past the 30s
+        # Luna/Groq timeout; 180s is headroom, not a wait.
+        "timeout": 180,
+        "enabled": False,
+        "weight": 8,
     },
     # NVIDIA NIM free tier (nvapi- key, no card).
     # meta/llama-3.3-70b-instruct retired 2026-08-26 (HTTP 410 Gone).
