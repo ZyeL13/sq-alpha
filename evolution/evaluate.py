@@ -128,12 +128,19 @@ def summarize(outcomes: list[CaseOutcome]) -> dict[str, Any]:
 
 def evaluate_brain(cases: list[dict[str, Any]],
                    generate_fn: GenerateFn,
-                   brain_dir: str | Path) -> dict[str, Any]:
-    """Evaluate one brain directory over every case."""
+                   brain_dir: str | Path,
+                   samples: int = 1) -> dict[str, Any]:
+    """Evaluate one brain directory over every case.
+
+    ``samples`` > 1 runs each case several times (temperature 0.75
+    is noisy) and aggregates attempt-level pass rate — use 2-3 for a
+    live comparison, 1 for the deterministic stub.
+    """
     outcomes: list[CaseOutcome] = []
     with brain_at(brain_dir):
         for case in cases:
-            outcomes.append(evaluate_case(case, generate_fn))
+            for _ in range(max(1, samples)):
+                outcomes.append(evaluate_case(case, generate_fn))
     return summarize(outcomes)
 
 

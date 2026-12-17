@@ -259,14 +259,17 @@ def cmd_collect(args: argparse.Namespace) -> int:
 
 
 def _eval_report(variant_dir: str | Path | None, stub: bool,
-                 do_judge: bool, cases: list[dict[str, Any]]
+                 do_judge: bool, cases: list[dict[str, Any]],
+                 samples: int = 1
                  ) -> tuple[dict[str, Any], Optional[dict[str, Any]],
                             dict[str, int] | None]:
     gen_fn = stub_generate if stub else _live_generate
-    baseline = evaluate.evaluate_brain(cases, gen_fn, BRAIN_DIR)
+    baseline = evaluate.evaluate_brain(cases, gen_fn, BRAIN_DIR,
+                                       samples=samples)
     if variant_dir is None:
         return baseline, None, None
-    variant = evaluate.evaluate_brain(cases, gen_fn, variant_dir)
+    variant = evaluate.evaluate_brain(cases, gen_fn, variant_dir,
+                                      samples=samples)
     tally = None
     if do_judge:
         judge_fn = stub_judge if stub else _live_judge
@@ -282,7 +285,8 @@ def cmd_eval(args: argparse.Namespace) -> int:
         return 2
     cases = _load_cases()
     baseline, variant, tally = _eval_report(
-        args.variant, args.stub, args.judge, cases)
+        args.variant, args.stub, args.judge, cases,
+        samples=args.samples)
     payload: dict[str, Any] = {"baseline": baseline}
     if variant is not None:
         payload["variant"] = variant
@@ -380,7 +384,12 @@ def cmd_loop(args: argparse.Namespace) -> int:
     baseline_text = DISTILLED.read_text(encoding="utf-8")
     gen_fn = stub_generate if args.stub else _live_generate
     judge_fn = stub_judge if args.stub else _live_judge
-    baseline_eval = evaluate.evaluate_brain(cases, gen_fn, BRAIN_DIR)
+    samples = max(1, args.samples)
+    baseline_eval = evaluate.evaluate_brain(cases, gen_fn, BRAIN_DIR,
+                                            samples=samples)
+    print(f"baseline: pass_rate {baseline_eval['pass_rate']:.2f} "
+          f"({baseline_eval['passed']}/{baseline_eval['total']}) "
+          f"reasons={baseline_eval['failure_reasons']}")
 
     history: dict[str, list[str]] = {"accepted": [], "rejected": []}
     generations: list[dict[str, Any]] = []
@@ -396,6 +405,7 @@ def cmd_loop(args: argparse.Namespace) -> int:
             "pass_rate": 0.0, "decision": "gate_failed",
         }
         if not gate.ok:
+            print(f"gen {gen}: GATE FAILED: {gate.errors}")
             history["rejected"].append(summary or f"gen {gen} gate failure")
             generations.append(record)
             continue
@@ -403,8 +413,12 @@ def cmd_loop(args: argparse.Namespace) -> int:
         # minibatch first: a candidate that loses on the first cases
         # never pays for the full-set evaluation.
         mini = cases[:args.minibatch]
-        mini_base = evaluate.evaluate_brain(mini, gen_fn, BRAIN_DIR)
-        mini_var = evaluate.evaluate_brain(mini, gen_fn, variant_dir)
+        mini_base = evaluate.evaluate_brain(mini, gen_fn, BRAIN_DIR,
+                                            samples=samples)
+        mini_var = evaluate.evaluate_brain(mini, gen_fn, variant_dir,
+                                           samples=samples)
+        print(f"gen {gen}: minibatch {mini_base['pass_rate']:.2f} -> "
+              f"{mini_var['pass_rate']:.2f} | {summary}")
         if mini_var["pass_rate"] < mini_base["pass_rate"]:
             record.update({
                 "pass_rate": mini_var["pass_rate"],
@@ -413,9 +427,13 @@ def cmd_loop(args: argparse.Namespace) -> int:
             history["rejected"].append(summary or f"gen {gen} minibatch")
             generations.append(record)
             continue
-        variant_eval = evaluate.evaluate_brain(cases, gen_fn, variant_dir)
+        variant_eval = evaluate.evaluate_brain(cases, gen_fn, variant_dir,
+                                               samples=samples)
         tally = _judge_variant(cases, baseline_eval, variant_eval, judge_fn)
         verdict = evaluate.compare(baseline_eval, variant_eval, tally)
+        print(f"gen {gen}: full {variant_eval['pass_rate']:.2f} "
+              f"reasons={variant_eval['failure_reasons']} judge={tally} "
+              f"verdict={verdict['verdict']}")
         record.update({
             "pass_rate": variant_eval["pass_rate"],
             "judge": tally,
@@ -510,6 +528,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="offline deterministic generator (no API calls)")
     sp.add_argument("--judge", action="store_true",
                     help="also run the blind pairwise judge")
+    sp.add_argument("--samples", type=int, default=1,
+                    help="attempts per case (use 2-3 live, 1 for stub)")
     sp.set_defaults(func=cmd_eval)
 
     sp = sub.add_parser("propose", help="one reflection -> gated proposal")
@@ -522,6 +542,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--minibatch", type=int, default=3)
     sp.add_argument("--stub", action="store_true")
     sp.add_argument("--notes", default="")
+    sp.add_argument("--samples", type=int, default=1,
+                    help="attempts per case (use 2-3 live, 1 for stub)")
     sp.set_defaults(func=cmd_loop)
 
     sp = sub.add_parser("apply", help="apply a reviewed proposal by hand")
