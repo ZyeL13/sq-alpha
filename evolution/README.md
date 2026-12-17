@@ -55,7 +55,9 @@ The stub never touches the network.
 4. **Evaluate** — minibatch (first 3 cases) first; a candidate that
    loses there is dropped. Then the full set, then the blind pairwise
    judge (`evolution/judge.py`). Ranking: pass rate → judge wins →
-   opening diversity. A tie keeps the baseline.
+   opening diversity. A tie keeps the baseline. If the pass rate goes
+   up but the blind judge prefers the baseline, the verdict is
+   `mixed` — `apply` refuses it without `--force`.
 5. **Proposal** — `evolution/proposals/<id>/` with `distilled.md`,
    `proposal.json`, `REPORT.md`. **`content-brain/` is untouched.**
 6. **Apply (human)** — re-runs the gates and verdict check, writes

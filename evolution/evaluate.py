@@ -152,12 +152,17 @@ def compare(baseline: dict[str, Any], variant: dict[str, Any],
       1. validator pass rate (the gate is the persona),
       2. blind pairwise judge wins (voice/rubric quality),
       3. opening diversity (no new template collapse).
-    A tie keeps the baseline: an edit must earn its place.
+    A tie keeps the baseline: an edit must earn its place. A variant
+    that raises the pass rate while the blind judge prefers the
+    baseline (pass_rate+judge) is marked ``mixed`` so a human decides
+    — the judge is the voice guard.
     """
     if variant["pass_rate"] != baseline["pass_rate"]:
-        verdict = "variant" if variant["pass_rate"] > baseline["pass_rate"] \
-            else "baseline"
-        return {"verdict": verdict, "by": "pass_rate"}
+        if variant["pass_rate"] < baseline["pass_rate"]:
+            return {"verdict": "baseline", "by": "pass_rate"}
+        if judge and judge.get("baseline", 0) > judge.get("variant", 0):
+            return {"verdict": "mixed", "by": "pass_rate+judge"}
+        return {"verdict": "variant", "by": "pass_rate"}
     if judge:
         wins = judge.get("variant", 0)
         losses = judge.get("baseline", 0)

@@ -138,7 +138,8 @@ def _write_proposal(proposal_id: str, ops: list[dict[str, Any]],
                     summary: str, gate: gates.GateResult,
                     baseline: dict[str, Any], variant: dict[str, Any],
                     verdict: dict[str, Any], mode: str,
-                    candidates: list[dict[str, Any]] | None = None
+                    candidates: list[dict[str, Any]] | None = None,
+                    judge_tally: dict[str, int] | None = None
                     ) -> Path:
     out = PROPOSALS_DIR / proposal_id
     out.mkdir(parents=True, exist_ok=True)
@@ -154,7 +155,7 @@ def _write_proposal(proposal_id: str, ops: list[dict[str, Any]],
                   "candidate_words": gate.candidate_words,
                   "retention": gate.retention},
         "eval": {"baseline": baseline, "variant": variant,
-                 "verdict": verdict},
+                 "verdict": verdict, "judge": judge_tally},
         "candidates": candidates or [],
     }
     (out / "proposal.json").write_text(
@@ -213,6 +214,12 @@ def _render_report(p: dict[str, Any]) -> str:
         f"(by {p['eval']['verdict']['by']})",
         "",
     ]
+    if p["eval"].get("judge"):
+        j = p["eval"]["judge"]
+        lines += [f"**Blind judge:** variant {j.get('variant', 0)} · "
+                  f"baseline {j.get('baseline', 0)} · "
+                  f"tie {j.get('tie', 0)} · invalid {j.get('invalid', 0)}",
+                  ""]
     if p.get("candidates"):
         lines += ["## Loop generations", "",
                   "| gen | pass_rate | gates | decision |", "|---|---|---|---|"]
@@ -356,7 +363,8 @@ def cmd_propose(args: argparse.Namespace) -> int:
     pid = _stamp()
     out = _write_proposal(pid, ops, summary, gate, baseline_eval,
                           variant_eval, verdict,
-                          "stub" if args.stub else "live")
+                          "stub" if args.stub else "live",
+                          judge_tally=tally)
     shutil.rmtree(variant_dir, ignore_errors=True)
     print(f"proposal written: {out}")
     print(f"verdict: {verdict['verdict']} (by {verdict['by']}), "
@@ -465,7 +473,8 @@ def cmd_loop(args: argparse.Namespace) -> int:
     out = _write_proposal(pid, best["ops"], best["summary"], best["gate"],
                           baseline_eval, best["eval"], best["verdict"],
                           "stub" if args.stub else "live",
-                          candidates=generations)
+                          candidates=generations,
+                          judge_tally=best.get("tally"))
     print(f"proposal written: {out}")
     print(f"pass_rate {baseline_eval['pass_rate']:.2f} -> "
           f"{best['eval']['pass_rate']:.2f}; "

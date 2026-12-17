@@ -307,3 +307,12 @@ def test_compare_prefers_pass_rate_then_judge():
                             {"variant": 3, "baseline": 1})["by"] == "judge"
     assert evaluate.compare(base, equal, {"variant": 1, "baseline": 1})[
         "verdict"] == "tie"
+
+
+def test_compare_marks_mixed_when_judge_prefers_baseline():
+    base = {"pass_rate": 0.5, "opening_reuse": 1}
+    var = {"pass_rate": 0.7, "opening_reuse": 1}
+    mixed = evaluate.compare(base, var, {"variant": 2, "baseline": 5})
+    assert mixed == {"verdict": "mixed", "by": "pass_rate+judge"}
+    ok = evaluate.compare(base, var, {"variant": 3, "baseline": 2})
+    assert ok["verdict"] == "variant"
