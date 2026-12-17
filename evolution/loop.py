@@ -1,0 +1,553 @@
+"""CLI for the sq-alpha self-evolution harness (GEPA-lite).
+
+    python -m evolution.loop init
+    python -m evolution.loop collect
+    python -m evolution.loop eval [--variant DIR] [--stub]
+    python -m evolution.loop propose [--stub] [--notes "..."]
+    python -m evolution.loop loop --generations 2 [--stub]
+    python -m evolution.loop apply evolution/proposals/<id>
+    python -m evolution.loop verify
+
+What the loop does, in order:
+
+  1. evaluate the baseline brain on the fixed eval set with the real
+     validators;
+  2. reflect on the measured failures + the deployment traces and
+     propose a small edit to `content-brain/distilled.md`;
+  3. run the deterministic gates (schema, source citation, anchor,
+     size budget, retention) — a failing candidate is discarded
+     before any evaluation spend;
+  4. evaluate the candidate on a minibatch, and if it is not worse
+     than baseline on the full set, score it with the blind judge;
+  5. keep the best candidate and write a human-reviewable proposal
+     under `evolution/proposals/<id>/` — `content-brain/` is NEVER
+     touched by `loop`; only `apply` (a deliberate human action)
+     writes the winning digest and appends a row to
+     `docs/experiments.md`.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as _dt
+import json
+import shutil
+import sys
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from evolution import constitution, evalset, evaluate, gates, judge, mutate, traces
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+BRAIN_DIR = REPO_ROOT / "content-brain"
+DISTILLED = BRAIN_DIR / "distilled.md"
+EVALSET_PATH = Path(__file__).resolve().parent / "evalset" / "cases.jsonl"
+TRACES_PATH = Path(__file__).resolve().parent / "traces" / "failure_stats.json"
+PROPOSALS_DIR = Path(__file__).resolve().parent / "proposals"
+REFERENCE_PATH = (Path(__file__).resolve().parent / "reference"
+                  / "published_examples.json")
+EXPERIMENTS_DOC = REPO_ROOT / "docs" / "experiments.md"
+LIVE_PROVIDERS = ["deepseek", "coarena_luna", "groq"]
+
+# ---------------------------------------------------------------- stubs
+_STUB_BAD_BODY = (
+    "Price and volume told two different stories this session, with "
+    "7.8% of nothing matching any figure the tape ever printed in the "
+    "open record.")
+_STUB_GOOD_BODY = (
+    "Price and volume told two different stories this session, and the "
+    "gap between them is the only record worth keeping while the tape "
+    "stays open for anyone reading closely.")
+
+
+def stub_generate(prompt: str, _system: str) -> Optional[str]:
+    """Offline stand-in for the model: emits the dominant failure
+    (an invented figure) unless the candidate brain carries the
+    stub rule that tells it to cite exactly or omit."""
+    return _STUB_GOOD_BODY if mutate.STUB_MARKER in prompt else _STUB_BAD_BODY
+
+
+def stub_judge(_system: str, _prompt: str) -> Optional[str]:
+    return json.dumps({"scores": {"A": 5, "B": 5}, "winner": "tie",
+                       "notes": "stub judge"})
+
+
+def _live_generate(prompt: str, system_prompt: str) -> Optional[str]:
+    import llm
+    return llm.generate(prompt, system_prompt=system_prompt,
+                        output_format="json", max_tokens=2000,
+                        temperature=0.75, providers=LIVE_PROVIDERS,
+                        thinking="disabled")
+
+
+def _live_judge(system_prompt: str, prompt: str) -> Optional[str]:
+    import llm
+    return llm.generate(prompt, system_prompt=system_prompt,
+                        output_format="json", max_tokens=600,
+                        temperature=0.0, providers=LIVE_PROVIDERS,
+                        thinking="disabled")
+
+
+def _live_reflect(system_prompt: str, prompt: str) -> Optional[str]:
+    import llm
+    return llm.generate(prompt, system_prompt=system_prompt,
+                        output_format="json", max_tokens=1600,
+                        temperature=0.3, providers=LIVE_PROVIDERS,
+                        thinking="disabled")
+
+
+# ---------------------------------------------------------------- utils
+def _load_cases() -> list[dict[str, Any]]:
+    if not EVALSET_PATH.exists():
+        raise SystemExit("eval set missing; run `python -m evolution.loop init`")
+    return evalset.load_evalset(EVALSET_PATH)
+
+
+def _load_traces() -> dict[str, Any]:
+    if TRACES_PATH.exists():
+        return json.loads(TRACES_PATH.read_text(encoding="utf-8"))
+    return {}
+
+
+def _stamp() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+
+def _reflection_inputs(baseline: dict[str, Any]) -> dict[str, Any]:
+    failed = [{"case_id": c["case_id"], "reason": c["reason"]}
+              for c in baseline["cases"] if not c["ok"]]
+    return {"failed_cases": failed}
+
+
+def _judge_variant(cases: list[dict[str, Any]], baseline: dict[str, Any],
+                   variant: dict[str, Any],
+                   judge_fn: Callable[[str, str], Optional[str]]
+                   ) -> dict[str, int]:
+    base_text = {c["case_id"]: c["text"] for c in baseline["cases"]}
+    var_text = {c["case_id"]: c["text"] for c in variant["cases"]}
+    results: list[Optional[int]] = []
+    for case in cases:
+        b, v = base_text.get(case["id"], ""), var_text.get(case["id"], "")
+        if not b or not v or b == v:
+            results.append(0)
+            continue
+        results.append(judge.judge_pair(case, b, v, judge_fn))
+    return judge.tally(results)
+
+
+def _write_proposal(proposal_id: str, ops: list[dict[str, Any]],
+                    summary: str, gate: gates.GateResult,
+                    baseline: dict[str, Any], variant: dict[str, Any],
+                    verdict: dict[str, Any], mode: str,
+                    candidates: list[dict[str, Any]] | None = None
+                    ) -> Path:
+    out = PROPOSALS_DIR / proposal_id
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "distilled.md").write_text(gate.new_text, encoding="utf-8")
+    payload = {
+        "id": proposal_id,
+        "created_at": _dt.datetime.now(_dt.timezone.utc).isoformat(),
+        "mode": mode,
+        "summary": summary,
+        "ops": ops,
+        "gates": {"ok": gate.ok, "errors": gate.errors,
+                  "baseline_words": gate.baseline_words,
+                  "candidate_words": gate.candidate_words,
+                  "retention": gate.retention},
+        "eval": {"baseline": baseline, "variant": variant,
+                 "verdict": verdict},
+        "candidates": candidates or [],
+    }
+    (out / "proposal.json").write_text(
+        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8")
+    (out / "REPORT.md").write_text(
+        _render_report(payload), encoding="utf-8")
+    return out
+
+
+def _render_report(p: dict[str, Any]) -> str:
+    b, v = p["eval"]["baseline"], p["eval"]["variant"]
+    lines = [
+        f"# Evolution proposal {p['id']} ({p['mode']})",
+        "",
+        f"**Summary:** {p['summary'] or '(none)'}",
+        "",
+        "The persona constitution is untouched. This proposal only edits "
+        "`content-brain/distilled.md`; the digest still cites frozen "
+        "brain files, and every deterministic validator ran unchanged.",
+        "",
+        "## Ops",
+        "",
+    ]
+    for i, op in enumerate(p["ops"]):
+        lines.append(f"{i + 1}. `{op.get('section')}` / "
+                     f"`{op.get('action')}` — source `{op.get('source', '')}`")
+        if op.get("old"):
+            lines.append(f"   - old: {op['old']}")
+        if op.get("new"):
+            lines.append(f"   - new: {op['new']}")
+        lines.append(f"   - rationale: {op.get('rationale', '')}")
+    lines += [
+        "",
+        "## Gates",
+        "",
+        f"- ok: **{p['gates']['ok']}**",
+        f"- errors: {p['gates']['errors'] or 'none'}",
+        f"- words: baseline {p['gates']['baseline_words']} → "
+        f"candidate {p['gates']['candidate_words']}",
+        f"- retention: {p['gates']['retention']}",
+        "",
+        "## Eval (same inputs, same validators, one attempt per case)",
+        "",
+        "| metric | baseline | candidate |",
+        "|---|---|---|",
+        f"| pass rate | {b['pass_rate']:.2f} ({b['passed']}/{b['total']}) | "
+        f"{v['pass_rate']:.2f} ({v['passed']}/{v['total']}) |",
+        f"| mean chars | {b['mean_chars']} | {v['mean_chars']} |",
+        f"| mean words | {b['mean_words']} | {v['mean_words']} |",
+        f"| unique openings | {b['unique_openings']} | {v['unique_openings']} |",
+        f"| failure reasons | {b['failure_reasons']} | "
+        f"{v['failure_reasons']} |",
+        "",
+        f"**Verdict:** {p['eval']['verdict']['verdict']} "
+        f"(by {p['eval']['verdict']['by']})",
+        "",
+    ]
+    if p.get("candidates"):
+        lines += ["## Loop generations", "",
+                  "| gen | pass_rate | gates | decision |", "|---|---|---|---|"]
+        for c in p["candidates"]:
+            lines.append(f"| {c['gen']} | {c['pass_rate']:.2f} | "
+                         f"{c['gates_ok']} | {c['decision']} |")
+        lines.append("")
+    lines += [
+        "## Human follow-up before merging",
+        "",
+        "- Read the ops above; the rationale must match a frozen brain "
+        "file's existing rule (the citation is checked).",
+        "- If the rule is new in substance, also add it to the cited "
+        "source file (`content-brain/<file>.md`) so that distilled stays "
+        "derived, per the curator rule in `content-brain/README.md`.",
+        "- Apply with `python -m evolution.loop apply "
+        f"evolution/proposals/{p['id']}` only after reading this report.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- cmds
+def cmd_init(args: argparse.Namespace) -> int:
+    manifest = constitution.init_manifest(REPO_ROOT, force=args.force)
+    cases = evalset.build_evalset()
+    evalset.save_evalset(cases, EVALSET_PATH)
+    print(f"manifest: {len(manifest['frozen'])} frozen files")
+    print(f"evalset: {len(cases)} cases -> {EVALSET_PATH}")
+    return 0
+
+
+def cmd_collect(args: argparse.Namespace) -> int:
+    audit = Path(args.audit_log) if args.audit_log else \
+        REPO_ROOT / "logs" / "post_audit.log"
+    published = Path(args.published) if args.published else \
+        REPO_ROOT / "cache" / "published_texts.json"
+    if not audit.exists():
+        print(f"audit log not found: {audit}", file=sys.stderr)
+        return 2
+    written = traces.collect(audit, published if published.exists() else None)
+    print(json.dumps(written, indent=2))
+    return 0
+
+
+def _eval_report(variant_dir: str | Path | None, stub: bool,
+                 do_judge: bool, cases: list[dict[str, Any]]
+                 ) -> tuple[dict[str, Any], Optional[dict[str, Any]],
+                            dict[str, int] | None]:
+    gen_fn = stub_generate if stub else _live_generate
+    baseline = evaluate.evaluate_brain(cases, gen_fn, BRAIN_DIR)
+    if variant_dir is None:
+        return baseline, None, None
+    variant = evaluate.evaluate_brain(cases, gen_fn, variant_dir)
+    tally = None
+    if do_judge:
+        judge_fn = stub_judge if stub else _live_judge
+        tally = _judge_variant(cases, baseline, variant, judge_fn)
+    return baseline, variant, tally
+
+
+def cmd_eval(args: argparse.Namespace) -> int:
+    violations = constitution.verify(REPO_ROOT)
+    if violations:
+        print("CONSTITUTION VIOLATION:\n- " + "\n- ".join(violations),
+              file=sys.stderr)
+        return 2
+    cases = _load_cases()
+    baseline, variant, tally = _eval_report(
+        args.variant, args.stub, args.judge, cases)
+    payload: dict[str, Any] = {"baseline": baseline}
+    if variant is not None:
+        payload["variant"] = variant
+        payload["judge"] = tally
+        payload["verdict"] = evaluate.compare(baseline, variant, tally)
+    _strip_cases(payload)
+    print(json.dumps(payload, indent=2, ensure_ascii=False))
+    return 0
+
+
+def _strip_cases(obj: Any) -> None:
+    """Drop per-case text from printed JSON (keeps stdout readable)."""
+    if isinstance(obj, dict):
+        for key in list(obj):
+            if key == "cases":
+                obj["cases"] = [{"case_id": c["case_id"], "ok": c["ok"],
+                                 "reason": c["reason"]}
+                                for c in obj[key]]
+            else:
+                _strip_cases(obj[key])
+    elif isinstance(obj, list):
+        for item in obj:
+            _strip_cases(item)
+
+
+def _propose_once(cases: list[dict[str, Any]], traces_data: dict[str, Any],
+                  stub: bool, notes: str, baseline_text: str,
+                  baseline_eval: dict[str, Any],
+                  history: dict[str, list[str]]
+                  ) -> tuple[list[dict[str, Any]], str, gates.GateResult]:
+    inputs = _reflection_inputs(baseline_eval)
+    prompt = mutate.build_reflection_prompt(
+        baseline_text, traces_data, inputs["failed_cases"],
+        accepted_history=history.get("accepted"),
+        rejected_history=history.get("rejected"), notes=notes)
+    if stub:
+        reply = mutate.stub_reflect(baseline_text, traces_data,
+                                    inputs["failed_cases"])
+    else:
+        reply = _live_reflect(mutate.REFLECT_SYSTEM, prompt)
+    ops, summary = mutate.parse_ops(reply)
+    gate = gates.validate_ops(ops, baseline_text, BRAIN_DIR)
+    return ops, summary, gate
+
+
+def cmd_propose(args: argparse.Namespace) -> int:
+    violations = constitution.verify(REPO_ROOT)
+    if violations:
+        print("CONSTITUTION VIOLATION:\n- " + "\n- ".join(violations),
+              file=sys.stderr)
+        return 2
+    cases = _load_cases()
+    baseline_text = DISTILLED.read_text(encoding="utf-8")
+    gen_fn = stub_generate if args.stub else _live_generate
+    baseline_eval = evaluate.evaluate_brain(cases, gen_fn, BRAIN_DIR)
+    ops, summary, gate = _propose_once(
+        cases, _load_traces(), args.stub, args.notes, baseline_text,
+        baseline_eval, {})
+    if not gate.ok:
+        print("GATE FAILED:\n- " + "\n- ".join(gate.errors), file=sys.stderr)
+        return 3
+    variant_dir = _write_candidate_dir(gate.new_text, "candidate")
+    variant_eval = evaluate.evaluate_brain(cases, gen_fn, variant_dir)
+    judge_fn = stub_judge if args.stub else _live_judge
+    tally = _judge_variant(cases, baseline_eval, variant_eval, judge_fn)
+    verdict = evaluate.compare(baseline_eval, variant_eval, tally)
+    pid = _stamp()
+    out = _write_proposal(pid, ops, summary, gate, baseline_eval,
+                          variant_eval, verdict,
+                          "stub" if args.stub else "live")
+    shutil.rmtree(variant_dir, ignore_errors=True)
+    print(f"proposal written: {out}")
+    print(f"verdict: {verdict['verdict']} (by {verdict['by']}), "
+          f"pass_rate {baseline_eval['pass_rate']:.2f} -> "
+          f"{variant_eval['pass_rate']:.2f}")
+    return 0
+
+
+def _write_candidate_dir(distilled_text: str, name: str) -> Path:
+    """Temp brain directory with the candidate distilled.md."""
+    base = Path(__file__).resolve().parent / "proposals" / ".work" / name
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "distilled.md").write_text(distilled_text, encoding="utf-8")
+    return base
+
+
+def cmd_loop(args: argparse.Namespace) -> int:
+    violations = constitution.verify(REPO_ROOT)
+    if violations:
+        print("CONSTITUTION VIOLATION:\n- " + "\n- ".join(violations),
+              file=sys.stderr)
+        return 2
+    cases = _load_cases()
+    traces_data = _load_traces()
+    baseline_text = DISTILLED.read_text(encoding="utf-8")
+    gen_fn = stub_generate if args.stub else _live_generate
+    judge_fn = stub_judge if args.stub else _live_judge
+    baseline_eval = evaluate.evaluate_brain(cases, gen_fn, BRAIN_DIR)
+
+    history: dict[str, list[str]] = {"accepted": [], "rejected": []}
+    generations: list[dict[str, Any]] = []
+    best: Optional[dict[str, Any]] = None
+
+    for gen in range(1, args.generations + 1):
+        ops, summary, gate = _propose_once(
+            cases, traces_data, args.stub, args.notes, baseline_text,
+            baseline_eval, history)
+        record: dict[str, Any] = {
+            "gen": gen, "summary": summary, "ops": ops,
+            "gates_ok": gate.ok, "gate_errors": gate.errors,
+            "pass_rate": 0.0, "decision": "gate_failed",
+        }
+        if not gate.ok:
+            history["rejected"].append(summary or f"gen {gen} gate failure")
+            generations.append(record)
+            continue
+        variant_dir = _write_candidate_dir(gate.new_text, f"gen{gen}")
+        # minibatch first: a candidate that loses on the first cases
+        # never pays for the full-set evaluation.
+        mini = cases[:args.minibatch]
+        mini_base = evaluate.evaluate_brain(mini, gen_fn, BRAIN_DIR)
+        mini_var = evaluate.evaluate_brain(mini, gen_fn, variant_dir)
+        if mini_var["pass_rate"] < mini_base["pass_rate"]:
+            record.update({
+                "pass_rate": mini_var["pass_rate"],
+                "decision": "rejected_on_minibatch",
+            })
+            history["rejected"].append(summary or f"gen {gen} minibatch")
+            generations.append(record)
+            continue
+        variant_eval = evaluate.evaluate_brain(cases, gen_fn, variant_dir)
+        tally = _judge_variant(cases, baseline_eval, variant_eval, judge_fn)
+        verdict = evaluate.compare(baseline_eval, variant_eval, tally)
+        record.update({
+            "pass_rate": variant_eval["pass_rate"],
+            "judge": tally,
+            "verdict": verdict,
+            "decision": verdict["verdict"],
+        })
+        generations.append(record)
+        if verdict["verdict"] == "variant" and (
+                best is None
+                or variant_eval["pass_rate"] > best["eval"]["pass_rate"]
+                or (variant_eval["pass_rate"] == best["eval"]["pass_rate"]
+                    and (tally or {}).get("variant", 0)
+                    > (best["tally"] or {}).get("variant", 0))):
+            best = {"ops": ops, "summary": summary, "gate": gate,
+                    "eval": variant_eval, "tally": tally,
+                    "verdict": verdict}
+        elif verdict["verdict"] == "variant":
+            history["accepted"].append(summary or f"gen {gen}")
+        else:
+            history["rejected"].append(summary or f"gen {gen} not better")
+        shutil.rmtree(variant_dir, ignore_errors=True)
+    shutil.rmtree(Path(__file__).resolve().parent / "proposals" / ".work",
+                  ignore_errors=True)
+
+    if best is None:
+        print("no candidate beat the baseline; nothing proposed")
+        return 1
+    pid = _stamp()
+    out = _write_proposal(pid, best["ops"], best["summary"], best["gate"],
+                          baseline_eval, best["eval"], best["verdict"],
+                          "stub" if args.stub else "live",
+                          candidates=generations)
+    print(f"proposal written: {out}")
+    print(f"pass_rate {baseline_eval['pass_rate']:.2f} -> "
+          f"{best['eval']['pass_rate']:.2f}; "
+          f"verdict {best['verdict']['verdict']} (by {best['verdict']['by']})")
+    return 0
+
+
+def cmd_apply(args: argparse.Namespace) -> int:
+    violations = constitution.verify(REPO_ROOT)
+    if violations:
+        print("CONSTITUTION VIOLATION:\n- " + "\n- ".join(violations),
+              file=sys.stderr)
+        return 2
+    proposal_dir = Path(args.proposal)
+    payload = json.loads((proposal_dir / "proposal.json").read_text(
+        encoding="utf-8"))
+    baseline_text = DISTILLED.read_text(encoding="utf-8")
+    gate = gates.validate_ops(payload["ops"], baseline_text, BRAIN_DIR)
+    if not gate.ok:
+        print("GATE FAILED ON APPLY:\n- " + "\n- ".join(gate.errors),
+              file=sys.stderr)
+        return 3
+    verdict = payload["eval"]["verdict"]["verdict"]
+    if verdict != "variant" and not args.force:
+        print(f"proposal verdict is {verdict!r}, not 'variant'; "
+              "use --force to apply anyway", file=sys.stderr)
+        return 4
+    DISTILLED.write_text(gate.new_text, encoding="utf-8")
+    row = (f"| {_dt.date.today().isoformat()} | content_brain_distilled | "
+           f"{payload['id']} (candidate distilled.md) | baseline "
+           f"distilled.md | {payload['summary']} — eval pass_rate "
+           f"{payload['eval']['baseline']['pass_rate']:.2f} -> "
+           f"{payload['eval']['variant']['pass_rate']:.2f}, verdict "
+           f"{verdict} |")
+    with EXPERIMENTS_DOC.open("a", encoding="utf-8") as fh:
+        fh.write(row + "\n")
+    print(f"applied {payload['id']} to content-brain/distilled.md")
+    print("row appended to docs/experiments.md; review and commit by hand.")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="evolution.loop",
+                                description=(__doc__ or "").splitlines()[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sp = sub.add_parser("init", help="write constitution manifest + eval set")
+    sp.add_argument("--force", action="store_true",
+                    help="accept an intentional change to frozen files")
+    sp.set_defaults(func=cmd_init)
+
+    sp = sub.add_parser("collect", help="collect traces + published examples")
+    sp.add_argument("--audit-log")
+    sp.add_argument("--published")
+    sp.set_defaults(func=cmd_collect)
+
+    sp = sub.add_parser("eval", help="evaluate baseline (and a variant)")
+    sp.add_argument("--variant")
+    sp.add_argument("--stub", action="store_true",
+                    help="offline deterministic generator (no API calls)")
+    sp.add_argument("--judge", action="store_true",
+                    help="also run the blind pairwise judge")
+    sp.set_defaults(func=cmd_eval)
+
+    sp = sub.add_parser("propose", help="one reflection -> gated proposal")
+    sp.add_argument("--stub", action="store_true")
+    sp.add_argument("--notes", default="")
+    sp.set_defaults(func=cmd_propose)
+
+    sp = sub.add_parser("loop", help="GEPA-lite loop over N generations")
+    sp.add_argument("--generations", type=int, default=1)
+    sp.add_argument("--minibatch", type=int, default=3)
+    sp.add_argument("--stub", action="store_true")
+    sp.add_argument("--notes", default="")
+    sp.set_defaults(func=cmd_loop)
+
+    sp = sub.add_parser("apply", help="apply a reviewed proposal by hand")
+    sp.add_argument("proposal")
+    sp.add_argument("--force", action="store_true")
+    sp.set_defaults(func=cmd_apply)
+
+    sp = sub.add_parser("verify", help="check the constitution manifest")
+    sp.set_defaults(func=cmd_verify)
+    return p
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    violations = constitution.verify(REPO_ROOT)
+    if violations:
+        print("CONSTITUTION VIOLATION:\n- " + "\n- ".join(violations),
+              file=sys.stderr)
+        return 2
+    print("constitution intact")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

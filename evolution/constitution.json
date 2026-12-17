@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "note": "SHA-256 of the persona constitution. Regenerate only with an explicit human decision (init --force) after an intentional change to a frozen file.",
+  "frozen": {
+    "generators/quality_gate.py": "1d3210ac8aed578c824f35541f6b062eaf40fa2283dff768321a3021d3b96812",
+    "generators/shortpost.py": "12405e81fe4ba1c8aeec7d697b321fdea06255bcd68c5c2758a6d5b956b15a52",
+    "generators/notes.py": "76032e3123767d2d618cb327398914050c5c56740dd22bad72a3d0bb9c44c8d8",
+    "generators/json_validate.py": "f53ff6b4cb700006686524c4ae873e545b7dd18863f44c99168b862b27d2feff",
+    "generators/chronicles_identity.py": "04410dfafce5f34b56e56cb43d2747b270ed605433165dc134979786a7069bcd",
+    "processors/angle.py": "bc002f751d7c3b261de36690067b34110cde2a70d36245cb2cdbf00b0240c05d",
+    "prompts/rebate.py": "ac4985ef516969316467dde34c35d6c665d56d72fa703dec23cd0a19a481b188",
+    "prompts/styles.py": "507f1b016389d9ea94c9c0aad3a3268edc876f6c2c2618e4e6a4900fde024efd",
+    "prompts/reactions.py": "577383367d4cb1110e10f3795e64c2445f96cc4f85a13adb2ef527b9ecb0ffcf",
+    "content-brain/README.md": "91b462dbc31e0c30bdb7d13e5cc44af4efbfacbce58cc9e77851eb39184243cd",
+    "content-brain/rules.md": "910cb3ecce673c0aa7eba79350a38683496fa5c93c9e5a1ba3ed84c80a0e22b6",
+    "content-brain/hooks.md": "c7a6d0a6092a7d2bb63305e7d904f52b8ac55341cd9bc8f676503bff08fdf588",
+    "content-brain/skeletons.md": "f39ecf4e66230fab975f676a0d47779364b989a01d838ee81fbb2084b3624dc5",
+    "content-brain/post-patterns.md": "008d33ceb2c800076dfafff0b80857a61ab4207bc639b24db54b229e660fdb27",
+    "content-brain/examples.md": "014491c5f5b0e05062cb673fe1879127ac505ad045d3dc6ddb9008ab11e6975a"
+  },
+  "evolvable": [
+    "content-brain/distilled.md"
+  ]
+}
