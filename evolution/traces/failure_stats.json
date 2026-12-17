@@ -1,0 +1,583 @@
+{
+  "counts": {
+    "shortpost_validation": {
+      "number_not_in_snapshot": 862,
+      "too_many_numbers": 279,
+      "device_reused": 166,
+      "opening_reused": 162,
+      "too_short_words": 54,
+      "editorial_violation": 32,
+      "image_family_reused": 30,
+      "too_long_": 17,
+      "shape_reused": 15,
+      "closing_reused": 15,
+      "ticker_count": 13,
+      "section_label": 4,
+      "prediction": 1
+    },
+    "article_validation": {
+      "number_not_in_snapshot": 1066,
+      "json_invalid": 302,
+      "mode_contrarian_no_falsifiability": 1,
+      "forbidden_phrase": 1
+    },
+    "repair_requests": {
+      "limitation_restatement": 98,
+      "missing_list_catalogue": 68,
+      "number_not_in_snapshot": 50,
+      "limitation_outside_hidden_context": 43,
+      "mechanical_opening": 34,
+      "headline_all_caps": 32,
+      "missing_data_not_named": 21,
+      "conflict_single_paragraph": 20,
+      "hidden_context_adds_no_new_numbers": 14,
+      "weighing_language": 10,
+      "headline_verb_mismatch": 9,
+      "cross_section_restatement": 4,
+      "headline_deck_number_not_in_snapshot": 4,
+      "conclusion_in_body": 2,
+      "worn_title": 2
+    },
+    "rejected": {
+      "Reasoning leak detected": 175,
+      "REJECTED_LONGFORM": 88,
+      "Editorial violation: hidden accumulation": 2,
+      "['$0.7891']": 1,
+      "['$0.8343', '$0.9929']": 1
+    },
+    "events": {
+      "GENERATED_SHORTPOST": 1977,
+      "VALIDATION_FAILED_SHORTPOST": 1650,
+      "VALIDATION_FAILED": 1370,
+      "GENERATE_FAILED": 848,
+      "GENERATED": 739,
+      "SQUARE_POSTED": 474,
+      "VALIDATION_FAILED_LONGFORM": 362,
+      "GENERATE_FAILED_SHORTPOST": 318,
+      "REPAIR_REQUESTED": 219,
+      "REPAIR_ROUND": 211,
+      "REJECTED": 179,
+      "GENERATED_LONGFORM": 158,
+      "REJECTED_LONGFORM": 88,
+      "SQUARE_FAILED": 27,
+      "SKIPPED_SHORTPOST": 14,
+      "GENERATE_LONGFORM_FAILED": 10,
+      "SKIPPED": 7,
+      "REPAIR_FAILED": 7
+    }
+  },
+  "samples": {
+    "shortpost_validation": [
+      {
+        "symbol": "MARSCOIN",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "牛来",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "MANTRA",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "LUNC",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "ROBO",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "HIFI",
+        "category": "GAINERS",
+        "reason": "too_many_numbers"
+      },
+      {
+        "symbol": "HMSTR",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "VANA",
+        "category": "GAINERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "MARSCOIN",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "STRK",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "HIFI",
+        "category": "GAINERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "SKHYB",
+        "category": "HOT",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "SOXSB",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "SNXXB",
+        "category": "GAINERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "EWYB",
+        "category": "GAINERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "KORUB",
+        "category": "GAINERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "MRVLB",
+        "category": "GAINERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "SOXSB",
+        "category": "ALPHA",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "SOXSB",
+        "category": "ALPHA",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "SOXLB",
+        "category": "HOT",
+        "reason": "too_many_numbers"
+      },
+      {
+        "symbol": "SOXLB",
+        "category": "HOT",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "SOXLB",
+        "category": "HOT",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "SOXLB",
+        "category": "HOT",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "SOXLB",
+        "category": "HOT",
+        "reason": "too_many_numbers"
+      },
+      {
+        "symbol": "SOXSB",
+        "category": "ALPHA",
+        "reason": "editorial_violation"
+      }
+    ],
+    "article_validation": [
+      {
+        "symbol": "SOL",
+        "category": "HOT",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "BNB",
+        "category": "HOT",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "BNB",
+        "category": "HOT",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "XAUT",
+        "category": "HOT",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "PAXG",
+        "category": "HOT",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "PAXG",
+        "category": "HOT",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "SKHYB",
+        "category": "GAINERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "SKHYB",
+        "category": "GAINERS",
+        "reason": "json_invalid"
+      },
+      {
+        "symbol": "PUMP",
+        "category": "GAINERS",
+        "reason": "json_invalid"
+      },
+      {
+        "symbol": "PUMP",
+        "category": "GAINERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "INIT",
+        "category": "GAINERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "INIT",
+        "category": "GAINERS",
+        "reason": "json_invalid"
+      },
+      {
+        "symbol": "ASTER",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "ASTER",
+        "category": "LOSERS",
+        "reason": "json_invalid"
+      },
+      {
+        "symbol": "MEGA",
+        "category": "GAINERS",
+        "reason": "json_invalid"
+      },
+      {
+        "symbol": "CHIP",
+        "category": "GAINERS",
+        "reason": "json_invalid"
+      },
+      {
+        "symbol": "ZKC",
+        "category": "LOSERS",
+        "reason": "json_invalid"
+      },
+      {
+        "symbol": "ZKC",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "牛来",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "牛来",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "CFG",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "CFG",
+        "category": "LOSERS",
+        "reason": "json_invalid"
+      },
+      {
+        "symbol": "ZIL",
+        "category": "LOSERS",
+        "reason": "json_invalid"
+      },
+      {
+        "symbol": "ZIL",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "ZKP",
+        "category": "LOSERS",
+        "reason": "number_not_in_snapshot"
+      }
+    ],
+    "repair_requests": [
+      {
+        "symbol": "STRK",
+        "category": "LOSERS",
+        "reason": "mechanical_opening"
+      },
+      {
+        "symbol": "STRK",
+        "category": "LOSERS",
+        "reason": "cross_section_restatement"
+      },
+      {
+        "symbol": "JST",
+        "category": "LOSERS",
+        "reason": "limitation_outside_hidden_context"
+      },
+      {
+        "symbol": "HYPE",
+        "category": "HOT",
+        "reason": "mechanical_opening"
+      },
+      {
+        "symbol": "HYPE",
+        "category": "HOT",
+        "reason": "headline_all_caps"
+      },
+      {
+        "symbol": "HYPE",
+        "category": "HOT",
+        "reason": "conflict_single_paragraph"
+      },
+      {
+        "symbol": "HYPE",
+        "category": "HOT",
+        "reason": "limitation_restatement"
+      },
+      {
+        "symbol": "ZRO",
+        "category": "LOSERS",
+        "reason": "headline_all_caps"
+      },
+      {
+        "symbol": "BIGTIME",
+        "category": "GAINERS",
+        "reason": "mechanical_opening"
+      },
+      {
+        "symbol": "BIGTIME",
+        "category": "GAINERS",
+        "reason": "headline_deck_number_not_in_snapshot"
+      },
+      {
+        "symbol": "BIGTIME",
+        "category": "GAINERS",
+        "reason": "number_not_in_snapshot"
+      },
+      {
+        "symbol": "XAUT",
+        "category": "HOT",
+        "reason": "mechanical_opening"
+      },
+      {
+        "symbol": "XAUT",
+        "category": "HOT",
+        "reason": "conflict_single_paragraph"
+      },
+      {
+        "symbol": "XAUT",
+        "category": "HOT",
+        "reason": "mechanical_opening"
+      },
+      {
+        "symbol": "XAUT",
+        "category": "HOT",
+        "reason": "weighing_language"
+      },
+      {
+        "symbol": "XAUT",
+        "category": "HOT",
+        "reason": "headline_all_caps"
+      },
+      {
+        "symbol": "XAUT",
+        "category": "HOT",
+        "reason": "limitation_restatement"
+      },
+      {
+        "symbol": "SNDKB",
+        "category": "HOT",
+        "reason": "mechanical_opening"
+      },
+      {
+        "symbol": "SNDKB",
+        "category": "HOT",
+        "reason": "limitation_restatement"
+      },
+      {
+        "symbol": "SNDKB",
+        "category": "HOT",
+        "reason": "conflict_single_paragraph"
+      },
+      {
+        "symbol": "SOXLB",
+        "category": "LOSERS",
+        "reason": "mechanical_opening"
+      },
+      {
+        "symbol": "SOXLB",
+        "category": "LOSERS",
+        "reason": "limitation_outside_hidden_context"
+      },
+      {
+        "symbol": "TAO",
+        "category": "LOSERS",
+        "reason": "mechanical_opening"
+      },
+      {
+        "symbol": "TAO",
+        "category": "LOSERS",
+        "reason": "limitation_restatement"
+      },
+      {
+        "symbol": "XLM",
+        "category": "LOSERS",
+        "reason": "mechanical_opening"
+      }
+    ],
+    "rejected": [
+      {
+        "symbol": "HYPE",
+        "category": "HOT",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "BNB",
+        "category": "HOT",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "MUBARAK",
+        "category": "LOSERS",
+        "reason": "Editorial violation: hidden accumulation"
+      },
+      {
+        "symbol": "ALT",
+        "category": "LOSERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "XPL",
+        "category": "LOSERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "LSK",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "SAHARA",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "BANANAS31",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "SAGA",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "AT",
+        "category": "LOSERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "ZIL",
+        "category": "LOSERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "VET",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "STO",
+        "category": "LOSERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "LUNC",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "SENT",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "OPG",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "NOM",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "KAIA",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "LIT",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "GRT",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "ENA",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "CRCLB",
+        "category": "HOT",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "AAVE",
+        "category": "GAINERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "BARD",
+        "category": "LOSERS",
+        "reason": "Reasoning leak detected"
+      },
+      {
+        "symbol": "0G",
+        "category": "LOSERS",
+        "reason": "Reasoning leak detected"
+      }
+    ]
+  },
+  "source": {
+    "audit_log": "/root/sq-alpha/logs/post_audit.log",
+    "lines": 8658
+  }
+}
