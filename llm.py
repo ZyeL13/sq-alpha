@@ -242,8 +242,11 @@ def build_payload(provider: str, cfg: dict, user_prompt: str,
         return payload
     payload["temperature"] = resolved_temp
     # Provider-specific extras, only when configured — e.g. Groq's
-    # reasoning_effort is a 400 on providers that don't support it.
-    for extra in ("reasoning_effort", "include_reasoning"):
+    # reasoning_effort is a 400 on providers that don't support it;
+    # Inferway Qwen4's chat_template_kwargs disables its unbounded
+    # thinking (17 Dec 2026: 6000 reasoning tokens, empty content).
+    for extra in ("reasoning_effort", "include_reasoning",
+                  "chat_template_kwargs"):
         if extra in cfg:
             payload[extra] = cfg[extra]
     return payload

@@ -142,11 +142,14 @@ LLM_PROVIDERS = {
     },
     # Inferway Qwen4 35B-A3B Uncensored — TEMPORARY article
     # provider while Coarena (Luna) is in 503 maintenance
-    # (zyel, 16 Dec 2026). Reasoning model: reasoning tokens
-    # come out of the same max_tokens budget (700 starved it
-    # with empty content in the x-alpha probe; 4000 worked) —
-    # articles pass LONGFORM_MAX_TOKENS=6000 per call, repairs
-    # 4000 while the flag is on. Free tier 2M tokens/day.
+    # (zyel, 16 Dec 2026). Reasoning model with UNBOUNDED
+    # thinking on article prompts: the 17 Dec fixture leg
+    # burned all 6000 max_tokens on reasoning, empty content,
+    # both attempts. Thinking is therefore DISABLED via
+    # chat_template_kwargs (probe 17 Dec: enable_thinking=false
+    # -> reasoning_tokens=0, content flows). Articles pass
+    # LONGFORM_MAX_TOKENS=6000 per call, repairs 4000 while
+    # the flag is on. Free tier 2M tokens/day.
     # enabled stays False ON PURPOSE (DeepSeek pattern): the
     # default weight rotation (notes) must never pick it —
     # generate_longform lists it explicitly behind
@@ -160,8 +163,9 @@ LLM_PROVIDERS = {
         "temperature": 0.6,
         "top_p": 0.9,
         "requests_per_minute": 10,
-        # Reasoning + ~450-word article can run past the 30s
-        # Luna/Groq timeout; 180s is headroom, not a wait.
+        "chat_template_kwargs": {"enable_thinking": False},
+        # ~450-word article can run past the 30s Luna/Groq
+        # timeout; 180s is headroom, not a wait.
         "timeout": 180,
         "enabled": False,
         "weight": 8,

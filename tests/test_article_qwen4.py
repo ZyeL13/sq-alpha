@@ -51,6 +51,20 @@ def test_provider_entry_shape():
     assert cfg["timeout"] >= 120
 
 
+def test_thinking_disabled_in_payload():
+    # 17 Dec fixture: unbounded thinking ate all 6000 tokens,
+    # empty content. Payload must carry enable_thinking=false
+    # for Qwen4 and nothing extra for other providers.
+    cfg = config.LLM_PROVIDERS["inferway_qwen4"]
+    payload = llm.build_payload("inferway_qwen4", cfg, "u", "s")
+    assert payload["chat_template_kwargs"] == \
+        {"enable_thinking": False}
+    luna = llm.build_payload(
+        "coarena_luna", config.LLM_PROVIDERS["coarena_luna"],
+        "u", "s")
+    assert "chat_template_kwargs" not in luna
+
+
 def test_shortpost_order_untouched():
     assert SHORTPOST_PROVIDER_ORDER == \
         ["deepseek", "coarena_luna", "groq"]
