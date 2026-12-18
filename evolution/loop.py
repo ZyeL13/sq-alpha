@@ -30,9 +30,13 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import hashlib
+import hmac
 import json
+import os
 import re
+import secrets
 import shutil
+import stat
 import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -136,29 +140,94 @@ def _judge_variant(cases: list[dict[str, Any]], baseline: dict[str, Any],
     return judge.tally(results)
 
 
-# ------------------------------------------------------- proposal integrity
+# ------------------------------------------------- proposal signing (H2)
+# Round 1 bound proposals with a public, unkeyed SHA-256 digest.
+# The re-audit rejected that under a deliberate proposal-dir writer:
+# anyone can recompute an unkeyed hash, so a wholly fabricated,
+# never-evaluated proposal could carry a "valid" digest, and the
+# human-reviewed REPORT.md was not bound at all. Round 2 signs with
+# HMAC-SHA256 under a key that lives OUTSIDE the repo and outside
+# the proposal directory, and the signed payload includes the
+# REPORT.md hash. Threat model: proposal-dir / commit / PR writers
+# and LLM processes without key access cannot forge or swap a
+# proposal. Honest boundary: anyone who can read the key file
+# (same OS user) can forge; apply remains a deliberate human action.
+KEY_ENV = "SQ_ALPHA_EVOLUTION_KEY"
+KEY_FILE_ENV = "SQ_ALPHA_EVOLUTION_KEY_FILE"
+
+
+class KeyUnavailable(Exception):
+    """No usable signing key; message tells the operator what to do."""
+
+
+def _key_file_path() -> Path:
+    raw = os.environ.get(KEY_FILE_ENV)
+    if raw:
+        return Path(raw).expanduser()
+    return Path.home() / ".config" / "sq-alpha" / "evolution.key"
+
+
+def _check_key_path_outside_repo(path: Path) -> None:
+    resolved = path.resolve()
+    if resolved == REPO_ROOT or REPO_ROOT in resolved.parents:
+        raise KeyUnavailable(
+            f"signing key file must live outside the repo tree: {path}")
+
+
+def _load_key() -> bytes:
+    """Signing key from env, else key file. Never generates one:
+    a missing key is an operator error (run `init`), not something
+    propose/loop/apply may silently paper over."""
+    env_key = os.environ.get(KEY_ENV)
+    if env_key:
+        return env_key.encode("utf-8")
+    path = _key_file_path()
+    _check_key_path_outside_repo(path)
+    try:
+        value = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        raise KeyUnavailable(
+            f"no evolution signing key found (looked at {path}); "
+            "run `python -m evolution.loop init` to generate one, or "
+            f"set {KEY_ENV} / {KEY_FILE_ENV}") from None
+    if not value:
+        raise KeyUnavailable(f"evolution signing key file is empty: {path}")
+    return value.encode("utf-8")
+
+
+def _ensure_key_file() -> str:
+    """init-only: generate the key file if missing (0600, parent
+    0700), never overwrite an existing one. Returns a status line
+    that never contains the key value."""
+    if os.environ.get(KEY_ENV):
+        return f"signing key: using {KEY_ENV} from environment"
+    path = _key_file_path()
+    _check_key_path_outside_repo(path)
+    if path.exists():
+        return f"signing key: existing key file kept ({path})"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, stat.S_IRWXU)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(fd, (secrets.token_hex(32) + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+    return f"signing key: generated {path} (0600, outside repo)"
+
+
 def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _integrity_digest(*, proposal_id: str, summary: str,
-                      ops: list[dict[str, Any]], verdict: dict[str, Any],
-                      baseline_pass_rate: float,
-                      variant_pass_rate: float,
-                      baseline_distilled_sha256: str,
-                      proposal_distilled_text: str) -> str:
-    """SHA-256 over the canonical JSON of everything apply trusts.
-
-    Tamper-evidence, not authentication (audit H2): a forger with
-    write access can recompute a hash. What this binds is the
-    artifact the human reviewed — ops, verdict, pass rates, the
-    baseline the eval ran against, and the exact proposal
-    distilled.md — so editing any of them after creation (or
-    hand-writing a proposal.json with a fabricated verdict) is
-    detected at apply time instead of silently trusted. Apply
-    remains a deliberate human action.
-    """
-    core = {
+def _signed_core(*, proposal_id: str, summary: str,
+                 ops: list[dict[str, Any]], verdict: dict[str, Any],
+                 baseline_pass_rate: float,
+                 variant_pass_rate: float,
+                 baseline_distilled_sha256: str,
+                 proposal_distilled_sha256: str,
+                 report_sha256: str) -> dict[str, Any]:
+    """Everything apply trusts, including the reviewed REPORT.md."""
+    return {
         "id": proposal_id,
         "summary": summary,
         "ops": ops,
@@ -166,11 +235,27 @@ def _integrity_digest(*, proposal_id: str, summary: str,
         "pass_rates": {"baseline": baseline_pass_rate,
                        "variant": variant_pass_rate},
         "baseline_distilled_sha256": baseline_distilled_sha256,
-        "proposal_distilled_text": proposal_distilled_text,
+        "proposal_distilled_sha256": proposal_distilled_sha256,
+        "report_sha256": report_sha256,
     }
+
+
+def _sign_core(core: dict[str, Any], key: bytes) -> str:
     canonical = json.dumps(core, sort_keys=True, ensure_ascii=False,
                            separators=(",", ":"))
-    return _sha256_text(canonical)
+    return hmac.new(key, canonical.encode("utf-8"),
+                    hashlib.sha256).hexdigest()
+
+
+def _require_key() -> bool:
+    """propose/loop sign proposals; fail before any eval spend if
+    no key is configured. Never generates one implicitly."""
+    try:
+        _load_key()
+    except KeyUnavailable as exc:
+        print(f"signing key unavailable: {exc}", file=sys.stderr)
+        return False
+    return True
 
 
 def _sanitize_row_field(value: Any) -> str:
@@ -188,28 +273,16 @@ def _write_proposal(proposal_id: str, ops: list[dict[str, Any]],
                     ) -> Path:
     if baseline_text is None:
         baseline_text = DISTILLED.read_text(encoding="utf-8")
+    key = _load_key()  # raises KeyUnavailable; never auto-generates
     baseline_hash = _sha256_text(baseline_text)
-    digest = _integrity_digest(
-        proposal_id=proposal_id, summary=summary, ops=ops,
-        verdict=verdict,
-        baseline_pass_rate=baseline["pass_rate"],
-        variant_pass_rate=variant["pass_rate"],
-        baseline_distilled_sha256=baseline_hash,
-        proposal_distilled_text=gate.new_text)
     out = PROPOSALS_DIR / proposal_id
     out.mkdir(parents=True, exist_ok=True)
-    (out / "distilled.md").write_text(gate.new_text, encoding="utf-8")
     payload = {
         "id": proposal_id,
         "created_at": _dt.datetime.now(_dt.timezone.utc).isoformat(),
         "mode": mode,
         "summary": summary,
         "ops": ops,
-        "integrity": {
-            "algorithm": "sha256",
-            "digest": digest,
-            "baseline_distilled_sha256": baseline_hash,
-        },
         "gates": {"ok": gate.ok, "errors": gate.errors,
                   "baseline_words": gate.baseline_words,
                   "candidate_words": gate.candidate_words,
@@ -218,11 +291,27 @@ def _write_proposal(proposal_id: str, ops: list[dict[str, Any]],
                  "verdict": verdict, "judge": judge_tally},
         "candidates": candidates or [],
     }
+    report_text = _render_report(payload)
+    core = _signed_core(
+        proposal_id=proposal_id, summary=summary, ops=ops,
+        verdict=verdict,
+        baseline_pass_rate=baseline["pass_rate"],
+        variant_pass_rate=variant["pass_rate"],
+        baseline_distilled_sha256=baseline_hash,
+        proposal_distilled_sha256=_sha256_text(gate.new_text),
+        report_sha256=_sha256_text(report_text))
+    payload["signature"] = {
+        "alg": "hmac-sha256",
+        "value": _sign_core(core, key),
+        "baseline_distilled_sha256": baseline_hash,
+        "proposal_distilled_sha256": core["proposal_distilled_sha256"],
+        "report_sha256": core["report_sha256"],
+    }
+    (out / "distilled.md").write_text(gate.new_text, encoding="utf-8")
+    (out / "REPORT.md").write_text(report_text, encoding="utf-8")
     (out / "proposal.json").write_text(
         json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8")
-    (out / "REPORT.md").write_text(
-        _render_report(payload), encoding="utf-8")
     return out
 
 
@@ -274,12 +363,14 @@ def _render_report(p: dict[str, Any]) -> str:
         f"(by {p['eval']['verdict']['by']})",
         "",
     ]
-    if p.get("integrity"):
-        lines += [f"**Integrity:** sha256 `{p['integrity']['digest']}` "
-                  "(binds ops, verdict, pass rates, baseline hash, and "
-                  "this proposal's distilled.md; apply refuses on "
-                  "mismatch or baseline drift)",
-                  ""]
+    lines += [
+        "**Signature:** HMAC-SHA256 over ops, verdict, pass rates, and "
+        "the baseline / proposal distilled.md / this REPORT.md hashes, "
+        "keyed from outside the repo. `apply` refuses unsigned, "
+        "forged, swapped, or baseline-drifted proposals; `--force` "
+        "bypasses only the verdict check.",
+        "",
+    ]
     if p["eval"].get("judge"):
         j = p["eval"]["judge"]
         lines += [f"**Blind judge:** variant {j.get('variant', 0)} · "
@@ -315,6 +406,11 @@ def cmd_init(args: argparse.Namespace) -> int:
     evalset.save_evalset(cases, EVALSET_PATH)
     print(f"manifest: {len(manifest['frozen'])} frozen files")
     print(f"evalset: {len(cases)} cases -> {EVALSET_PATH}")
+    try:
+        print(_ensure_key_file())
+    except (KeyUnavailable, OSError) as exc:
+        print(f"signing key setup FAILED: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -411,6 +507,8 @@ def cmd_propose(args: argparse.Namespace) -> int:
         print("CONSTITUTION VIOLATION:\n- " + "\n- ".join(violations),
               file=sys.stderr)
         return 2
+    if not _require_key():
+        return 2
     cases = _load_cases()
     baseline_text = DISTILLED.read_text(encoding="utf-8")
     gen_fn = stub_generate if args.stub else _live_generate
@@ -453,6 +551,8 @@ def cmd_loop(args: argparse.Namespace) -> int:
     if violations:
         print("CONSTITUTION VIOLATION:\n- " + "\n- ".join(violations),
               file=sys.stderr)
+        return 2
+    if not _require_key():
         return 2
     cases = _load_cases()
     traces_data = _load_traces()
@@ -567,30 +667,61 @@ def cmd_apply(args: argparse.Namespace) -> int:
         return 3
     baseline_text = DISTILLED.read_text(encoding="utf-8")
 
-    # Integrity (audit H2): the verdict, ops, pass rates, baseline
-    # hash, and proposal distilled.md must match the digest bound at
-    # creation. A hand-written or post-review-edited proposal.json
-    # is refused here instead of trusted.
-    integrity = payload.get("integrity") or {}
+    # Signature (audit H2 round 2): only a proposal signed with the
+    # operator key (held outside repo/proposal dir) may apply.
+    # Unsigned, old-format (unkeyed digest), wrong-key, swapped, or
+    # REPORT-tampered proposals are refused. --force never bypasses
+    # this, the REPORT/distilled binding, drift, or the gates.
+    signature = payload.get("signature") or {}
+    if signature.get("alg") != "hmac-sha256" or not signature.get("value"):
+        print("proposal has no valid HMAC signature (unsigned or "
+              "old-format); refusing to apply — regenerate it with "
+              "the loop", file=sys.stderr)
+        return 3
     try:
-        expected = _integrity_digest(
+        key = _load_key()
+    except KeyUnavailable as exc:
+        print(f"signing key unavailable: {exc}", file=sys.stderr)
+        return 3
+    try:
+        report_text = (proposal_dir / "REPORT.md").read_text(
+            encoding="utf-8")
+    except OSError:
+        print("proposal REPORT.md missing; the reviewed report is "
+              "bound to the signed artifact — refusing to apply",
+              file=sys.stderr)
+        return 3
+    try:
+        core = _signed_core(
             proposal_id=payload["id"], summary=payload["summary"],
             ops=payload["ops"], verdict=payload["eval"]["verdict"],
             baseline_pass_rate=payload["eval"]["baseline"]["pass_rate"],
             variant_pass_rate=payload["eval"]["variant"]["pass_rate"],
-            baseline_distilled_sha256=integrity[
+            baseline_distilled_sha256=signature[
                 "baseline_distilled_sha256"],
-            proposal_distilled_text=proposal_text)
+            proposal_distilled_sha256=_sha256_text(proposal_text),
+            report_sha256=_sha256_text(report_text))
     except (KeyError, TypeError) as exc:
-        print(f"proposal integrity data missing/invalid: {exc}",
+        print(f"proposal signature data missing/invalid: {exc}",
               file=sys.stderr)
         return 3
-    if integrity.get("digest") != expected:
-        print("proposal integrity check FAILED: proposal.json or "
-              "distilled.md was edited after creation (or hand-forged); "
+    if not hmac.compare_digest(_sign_core(core, key),
+                               str(signature["value"])):
+        print("proposal signature check FAILED: proposal.json, "
+              "distilled.md, or REPORT.md was edited/swapped after "
+              "signing (or hand-forged without the operator key); "
               "refusing to apply", file=sys.stderr)
         return 3
-    if _sha256_text(baseline_text) != integrity[
+    if _sha256_text(report_text) != signature.get("report_sha256"):
+        print("proposal REPORT.md does not match the signed report "
+              "hash; refusing to apply", file=sys.stderr)
+        return 3
+    if _sha256_text(proposal_text) != signature.get(
+            "proposal_distilled_sha256"):
+        print("proposal distilled.md does not match the signed "
+              "hash; refusing to apply", file=sys.stderr)
+        return 3
+    if _sha256_text(baseline_text) != signature[
             "baseline_distilled_sha256"]:
         print("baseline distilled.md has drifted since this proposal "
               "was evaluated; re-run the loop instead of applying a "

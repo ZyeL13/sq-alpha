@@ -21,7 +21,7 @@ init --force` (a human decision, committed and reviewable).
 
 ```bash
 python -m evolution.loop verify                 # constitution intact?
-python -m evolution.loop init                   # write manifest + eval set
+python -m evolution.loop init                   # write manifest + eval set + signing key (outside repo)
 python -m evolution.loop collect                # logs/post_audit.log + cache/published_texts.json -> traces/reference
 python -m evolution.loop eval --stub            # offline baseline on the eval set (no API calls)
 python -m evolution.loop eval --variant <dir>   # compare a brain dir with baseline
@@ -59,10 +59,45 @@ The stub never touches the network.
    up but the blind judge prefers the baseline, the verdict is
    `mixed` — `apply` refuses it without `--force`.
 5. **Proposal** — `evolution/proposals/<id>/` with `distilled.md`,
-   `proposal.json`, `REPORT.md`. **`content-brain/` is untouched.**
-6. **Apply (human)** — re-runs the gates and verdict check, writes
-   `content-brain/distilled.md`, appends one row to
-   `docs/experiments.md`. Commit by hand.
+   `proposal.json`, `REPORT.md`, HMAC-signed (see below).
+   **`content-brain/` is untouched.**
+6. **Apply (human)** — verifies the proposal signature, the
+   REPORT/distilled binding, and baseline drift, re-runs the gates
+   and verdict check, writes `content-brain/distilled.md`, appends
+   one row to `docs/experiments.md`. Commit by hand. `--force`
+   bypasses only the verdict check — never the signature, binding,
+   drift, or gates.
+
+## Proposal signing (audit H2)
+
+A proposal is only applyable if the loop signed it. The signature
+is HMAC-SHA256 over the canonical JSON of {id, summary, ops,
+verdict, pass rates, baseline distilled hash, proposal distilled
+hash, REPORT.md hash}, stored in `proposal.json`. `apply` refuses
+unsigned, old-format (round-1 unkeyed digest), wrong-key,
+post-review-swapped, REPORT-edited, and REPORT-deleted proposals,
+and refuses when the baseline has drifted since evaluation.
+
+Key management:
+
+- Key source, in order: `SQ_ALPHA_EVOLUTION_KEY` env var, else the
+  key file at `SQ_ALPHA_EVOLUTION_KEY_FILE` or
+  `~/.config/sq-alpha/evolution.key`.
+- `python -m evolution.loop init` generates the key file if
+  missing (parent dir 0700, file 0600) and never overwrites an
+  existing one. `propose`/`loop`/`apply` never generate a key
+  silently — a missing key is an error telling you to run `init`.
+- A key file inside the repo tree is refused. The key value is
+  never printed, logged, committed, or written into a proposal.
+
+Threat model: proposal-directory, commit, and PR writers — and
+LLM processes (reflector/judge) — without key access cannot forge
+a never-evaluated proposal, swap ops/distilled after review, or
+tamper with the reviewed REPORT. Honest boundary: anyone who can
+read the key file (the same OS user) can forge; this is
+authentication against proposal writers, not against the operator
+account itself. Losing the key makes existing proposals
+unverifiable — regenerate them with the loop under a new key.
 
 ## Known limits (read before trusting it)
 

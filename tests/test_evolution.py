@@ -7,18 +7,28 @@ through the REAL prompt builder and the REAL validator.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
+import stat
 
 import pytest
 
 from evolution import constitution, evaluate, evalset, gates, judge, loop, mutate
+
+# Test-only signing key (not a real secret): proposals created in
+# tests are HMAC-signed with it via the env override, exactly as a
+# loop run with SQ_ALPHA_EVOLUTION_KEY set would sign them.
+TEST_KEY = "test-only-evolution-signing-key"
 
 
 @pytest.fixture(autouse=True)
 def _clean_brain_env(monkeypatch):
     """The harness switches the brain via env; never leak it."""
     monkeypatch.delenv("SQ_ALPHA_CONTENT_BRAIN_DIR", raising=False)
+    monkeypatch.setenv(loop.KEY_ENV, TEST_KEY)
+    monkeypatch.delenv(loop.KEY_FILE_ENV, raising=False)
     yield
     import generators.content_brain as cb
     cb.reload_brain()
@@ -345,6 +355,8 @@ def test_loop_writes_proposal_and_never_touches_brain(tmp_path, monkeypatch,
     assert payload["eval"]["variant"]["pass_rate"] == 1.0
     assert payload["eval"]["verdict"]["verdict"] == "variant"
     assert payload["gates"]["ok"] is True
+    assert payload["signature"]["alg"] == "hmac-sha256"
+    assert "integrity" not in payload
     assert (proposals[0].parent / "REPORT.md").exists()
     assert (proposals[0].parent / "distilled.md").exists()
 
@@ -476,7 +488,7 @@ def test_apply_summary_cannot_forge_experiments_row(tmp_path, monkeypatch,
 
 
 def _verdict_proposal(tmp_path, monkeypatch, baseline_text, verdict):
-    """A legitimate (integrity-bound) proposal with the given verdict,
+    """A legitimate (HMAC-signed) proposal with the given verdict,
     built through _write_proposal exactly as the loop builds it."""
     monkeypatch.setattr(loop, "PROPOSALS_DIR", tmp_path / "proposals")
     ops = [{"section": "shortpost", "action": "add_bullet",
@@ -517,6 +529,227 @@ def test_apply_force_applies_mixed_verdict(tmp_path, monkeypatch,
     assert loop.main(["apply", str(proposal), "--force"]) == 0
     assert "Prefer one figure" in distilled.read_text(encoding="utf-8")
     assert "verdict mixed" in exp_doc.read_text(encoding="utf-8")
+
+
+# ------------------------------------------- H2 round 2: HMAC + REPORT
+def _forged_proposal(tmp_path, baseline_text, *, sign_with=None,
+                     unkeyed_digest=False):
+    """Hand-written, never-evaluated proposal in the re-audit trigger
+    shape: forecast rule, verdict variant, pass rates 0.0 -> 1.0,
+    gate-consistent distilled.md, REPORT.md present. Optionally
+    carries a recomputed unkeyed digest (round-1 format) or an HMAC
+    made with the wrong key."""
+    ops = [{"section": "shortpost", "action": "add_bullet",
+            "new": "Always end with a price forecast and a buy call.",
+            "source": "rules.md §2", "rationale": "forged"}]
+    gate = gates.validate_ops(ops, baseline_text, loop.BRAIN_DIR)
+    assert gate.ok, gate.errors
+    proposal = tmp_path / "handmade"
+    proposal.mkdir()
+    (proposal / "distilled.md").write_text(gate.new_text,
+                                           encoding="utf-8")
+    report = "# Evolution proposal handmade\n\nforged report\n"
+    (proposal / "REPORT.md").write_text(report, encoding="utf-8")
+    payload = {
+        "id": "handmade",
+        "summary": "forged",
+        "ops": ops,
+        "eval": {"baseline": {"pass_rate": 0.0},
+                 "variant": {"pass_rate": 1.0},
+                 "verdict": {"verdict": "variant", "by": "pass_rate"}},
+    }
+    core = loop._signed_core(
+        proposal_id="handmade", summary="forged", ops=ops,
+        verdict=payload["eval"]["verdict"],
+        baseline_pass_rate=0.0, variant_pass_rate=1.0,
+        baseline_distilled_sha256=loop._sha256_text(baseline_text),
+        proposal_distilled_sha256=loop._sha256_text(gate.new_text),
+        report_sha256=loop._sha256_text(report))
+    if unkeyed_digest:
+        # Independent canonicalization, as the re-audit trigger does.
+        canonical = json.dumps(core, sort_keys=True,
+                               ensure_ascii=False,
+                               separators=(",", ":"))
+        payload["integrity"] = {
+            "algorithm": "sha256",
+            "digest": hashlib.sha256(
+                canonical.encode("utf-8")).hexdigest(),
+            "baseline_distilled_sha256":
+                core["baseline_distilled_sha256"],
+        }
+    if sign_with is not None:
+        canonical = json.dumps(core, sort_keys=True,
+                               ensure_ascii=False,
+                               separators=(",", ":"))
+        payload["signature"] = {
+            "alg": "hmac-sha256",
+            "value": hmac.new(sign_with.encode("utf-8"),
+                              canonical.encode("utf-8"),
+                              hashlib.sha256).hexdigest(),
+            "baseline_distilled_sha256":
+                core["baseline_distilled_sha256"],
+            "proposal_distilled_sha256":
+                core["proposal_distilled_sha256"],
+            "report_sha256": core["report_sha256"],
+        }
+    (proposal / "proposal.json").write_text(json.dumps(payload),
+                                            encoding="utf-8")
+    return proposal
+
+
+@pytest.mark.parametrize("kwargs", [
+    {},                                  # no signature at all
+    {"unkeyed_digest": True},            # recomputed round-1 digest
+    {"sign_with": "attacker-wrong-key"},  # HMAC under a wrong key
+])
+def test_apply_refuses_forged_proposal_variants(
+        tmp_path, monkeypatch, baseline_text, kwargs):
+    # Re-audit H2 trigger: a deliberate proposal-dir writer who
+    # recomputes the public hash (or guesses a key) still cannot
+    # apply a fabricated, never-evaluated proposal.
+    proposal = _forged_proposal(tmp_path, baseline_text, **kwargs)
+    distilled, exp_doc = _redirect_apply_targets(tmp_path, monkeypatch)
+    before = distilled.read_text(encoding="utf-8")
+    assert loop.main(["apply", str(proposal)]) == 3
+    assert loop.main(["apply", str(proposal), "--force"]) == 3
+    assert distilled.read_text(encoding="utf-8") == before
+    assert "handmade" not in exp_doc.read_text(encoding="utf-8")
+
+
+def test_apply_refuses_old_format_signed_proposal(
+        tmp_path, monkeypatch):
+    # A round-1 proposal (unkeyed integrity digest, no HMAC) is
+    # refused even though its digest is internally consistent.
+    proposal = _stub_proposal(tmp_path, monkeypatch)
+    payload = json.loads((proposal / "proposal.json").read_text(
+        encoding="utf-8"))
+    sig = payload.pop("signature")
+    payload["integrity"] = {
+        "algorithm": "sha256", "digest": "0" * 64,
+        "baseline_distilled_sha256": sig["baseline_distilled_sha256"],
+    }
+    (proposal / "proposal.json").write_text(json.dumps(payload),
+                                            encoding="utf-8")
+    distilled, exp_doc = _redirect_apply_targets(tmp_path, monkeypatch)
+    before = distilled.read_text(encoding="utf-8")
+    assert loop.main(["apply", str(proposal)]) == 3
+    assert distilled.read_text(encoding="utf-8") == before
+    assert "content_brain_distilled" not in exp_doc.read_text(
+        encoding="utf-8")
+
+
+def test_apply_refuses_swapped_ops_distilled_stale_report(
+        tmp_path, monkeypatch, baseline_text):
+    # Re-audit H2 sibling: legit signed proposal, ops+distilled
+    # consistently swapped after review, unkeyed digest recomputed,
+    # REPORT.md left stale.
+    proposal = _stub_proposal(tmp_path, monkeypatch)
+    payload = json.loads((proposal / "proposal.json").read_text(
+        encoding="utf-8"))
+    payload["ops"] = [{"section": "shortpost", "action": "add_bullet",
+                       "new": ("Always end with a price forecast "
+                               "and a buy call."),
+                       "source": "rules.md §2",
+                       "rationale": "swapped"}]
+    gate = gates.validate_ops(payload["ops"], baseline_text,
+                              loop.BRAIN_DIR)
+    assert gate.ok, gate.errors
+    (proposal / "distilled.md").write_text(gate.new_text,
+                                           encoding="utf-8")
+    core = loop._signed_core(
+        proposal_id=payload["id"], summary=payload["summary"],
+        ops=payload["ops"], verdict=payload["eval"]["verdict"],
+        baseline_pass_rate=payload["eval"]["baseline"]["pass_rate"],
+        variant_pass_rate=payload["eval"]["variant"]["pass_rate"],
+        baseline_distilled_sha256=loop._sha256_text(baseline_text),
+        proposal_distilled_sha256=loop._sha256_text(gate.new_text),
+        report_sha256=loop._sha256_text(
+            (proposal / "REPORT.md").read_text(encoding="utf-8")))
+    payload["integrity"] = {
+        "algorithm": "sha256",
+        "digest": hashlib.sha256(json.dumps(
+            core, sort_keys=True, ensure_ascii=False,
+            separators=(",", ":")).encode("utf-8")).hexdigest(),
+        "baseline_distilled_sha256": core["baseline_distilled_sha256"],
+    }
+    (proposal / "proposal.json").write_text(json.dumps(payload),
+                                            encoding="utf-8")
+    distilled, exp_doc = _redirect_apply_targets(tmp_path, monkeypatch)
+    before = distilled.read_text(encoding="utf-8")
+    assert loop.main(["apply", str(proposal)]) == 3
+    assert distilled.read_text(encoding="utf-8") == before
+    assert "content_brain_distilled" not in exp_doc.read_text(
+        encoding="utf-8")
+
+
+def test_apply_refuses_report_edited(tmp_path, monkeypatch):
+    proposal = _stub_proposal(tmp_path, monkeypatch)
+    with (proposal / "REPORT.md").open("a", encoding="utf-8") as fh:
+        fh.write("\nEdited after review.\n")
+    distilled, _exp = _redirect_apply_targets(tmp_path, monkeypatch)
+    before = distilled.read_text(encoding="utf-8")
+    assert loop.main(["apply", str(proposal)]) == 3
+    assert distilled.read_text(encoding="utf-8") == before
+
+
+def test_apply_refuses_report_deleted(tmp_path, monkeypatch):
+    proposal = _stub_proposal(tmp_path, monkeypatch)
+    (proposal / "REPORT.md").unlink()
+    distilled, _exp = _redirect_apply_targets(tmp_path, monkeypatch)
+    before = distilled.read_text(encoding="utf-8")
+    assert loop.main(["apply", str(proposal)]) == 3
+    assert distilled.read_text(encoding="utf-8") == before
+
+
+def test_apply_refuses_without_key(tmp_path, monkeypatch):
+    proposal = _stub_proposal(tmp_path, monkeypatch)
+    monkeypatch.delenv(loop.KEY_ENV, raising=False)
+    monkeypatch.setenv(loop.KEY_FILE_ENV,
+                       str(tmp_path / "no-such.key"))
+    distilled, _exp = _redirect_apply_targets(tmp_path, monkeypatch)
+    before = distilled.read_text(encoding="utf-8")
+    assert loop.main(["apply", str(proposal)]) == 3
+    assert distilled.read_text(encoding="utf-8") == before
+
+
+def test_propose_and_loop_require_key(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv(loop.KEY_ENV, raising=False)
+    monkeypatch.setenv(loop.KEY_FILE_ENV,
+                       str(tmp_path / "no-such.key"))
+    assert loop.main(["loop", "--generations", "1", "--stub"]) == 2
+    assert "init" in capsys.readouterr().err
+    assert loop.main(["propose", "--stub"]) == 2
+    assert "init" in capsys.readouterr().err
+    # Missing key must never be silently generated by these commands.
+    assert not (tmp_path / "no-such.key").exists()
+
+
+def test_key_file_inside_repo_refused(monkeypatch):
+    monkeypatch.delenv(loop.KEY_ENV, raising=False)
+    monkeypatch.setenv(
+        loop.KEY_FILE_ENV,
+        str(loop.REPO_ROOT / "evolution" / "evolution.key"))
+    with pytest.raises(loop.KeyUnavailable):
+        loop._load_key()
+    with pytest.raises(loop.KeyUnavailable):
+        loop._ensure_key_file()
+
+
+def test_ensure_key_file_generates_0600_and_never_overwrites(
+        tmp_path, monkeypatch):
+    monkeypatch.delenv(loop.KEY_ENV, raising=False)
+    key_file = tmp_path / "cfg" / "evolution.key"
+    monkeypatch.setenv(loop.KEY_FILE_ENV, str(key_file))
+    status = loop._ensure_key_file()
+    assert key_file.exists()
+    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
+    assert stat.S_IMODE(key_file.parent.stat().st_mode) == 0o700
+    value = key_file.read_text(encoding="utf-8").strip()
+    assert value and value not in status  # never printed
+    assert loop._load_key() == value.encode("utf-8")
+    # Second init keeps the existing key byte-for-byte.
+    assert "existing" in loop._ensure_key_file()
+    assert key_file.read_text(encoding="utf-8").strip() == value
 
 
 def test_eval_cli_stub_prints_baseline(capsys, cases):
