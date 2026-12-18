@@ -23,6 +23,11 @@ from the GEPA pattern, implemented as plain code:
                     one) while gate accounting sees one bullet (H1).
                     After rendering, gate accounting is also checked
                     against the runtime parser's sections.
+  * zero-width    — new bullet text may not contain zero-width
+                    characters (U+200B/C/D, U+FEFF, U+2060): word
+                    counting splits on whitespace, so ZWSP-joined
+                    words pack under the size budget invisibly and
+                    land in the rendered digest (audit M2).
 
 The gates never call a model. If a gate fails, the candidate is
 rejected before any evaluation spend.
@@ -40,6 +45,7 @@ MIN_RETENTION = 0.8
 GROWTH_WORDS = 30
 MAX_SECTION_WORDS = 260
 MAX_OPS = 3
+ZERO_WIDTH_CHARS = "\u200b\u200c\u200d\ufeff\u2060"
 
 _SOURCE_RE = re.compile(
     r"(rules|hooks|skeletons|post-patterns|examples)\.md\s*§\s*(\d+)")
@@ -211,6 +217,15 @@ def validate_ops(ops: list[dict[str, Any]], baseline_text: str,
                 errors.append(
                     f"op {i}: 'new' must be a single-line bullet "
                     "(no newline or '## ' heading)")
+                continue
+            if any(c in new_text_op for c in ZERO_WIDTH_CHARS):
+                # ZWSP-joined words are invisible to word_count's
+                # whitespace split: 60 packed words counted +2 and
+                # passed the budget into either section (audit M2).
+                # Rejecting also keeps them out of the rendered
+                # digest and closes ZWSP duplicate/anchor variants.
+                errors.append(
+                    f"op {i}: 'new' contains zero-width characters")
                 continue
         if not str(op.get("rationale", "")).strip():
             errors.append(f"op {i}: missing 'rationale'")

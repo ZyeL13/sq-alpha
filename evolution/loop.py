@@ -134,7 +134,12 @@ def _judge_variant(cases: list[dict[str, Any]], baseline: dict[str, Any],
     for case in cases:
         b, v = base_text.get(case["id"], ""), var_text.get(case["id"], "")
         if not b or not v or b == v:
-            results.append(0)
+            # Not a tie: the judge never saw this pair. Counting it
+            # as tie manufactured valid-looking verdicts (audit M1
+            # residual: 7 empty baseline texts -> tie:7, judge
+            # called 0 times, clean variant). Invalid feeds the
+            # fail-closed guard in evaluate.compare instead.
+            results.append(None)
             continue
         results.append(judge.judge_pair(case, b, v, judge_fn))
     return judge.tally(results)
@@ -154,6 +159,13 @@ def _judge_variant(cases: list[dict[str, Any]], baseline: dict[str, Any],
 # (same OS user) can forge; apply remains a deliberate human action.
 KEY_ENV = "SQ_ALPHA_EVOLUTION_KEY"
 KEY_FILE_ENV = "SQ_ALPHA_EVOLUTION_KEY_FILE"
+# Key hygiene (audit N1): key secrecy is the sole root of the H2
+# guarantee, so a loose-permission or weak pre-existing key must
+# fail closed with a clear message instead of being silently
+# accepted — a 0644 key widens the same-OS-user boundary to any
+# local user, and a short key is offline-brute-forceable from any
+# signed proposal. The generated key is 64 hex chars.
+MIN_KEY_LENGTH = 32
 
 
 class KeyUnavailable(Exception):
@@ -174,36 +186,77 @@ def _check_key_path_outside_repo(path: Path) -> None:
             f"signing key file must live outside the repo tree: {path}")
 
 
-def _load_key() -> bytes:
-    """Signing key from env, else key file. Never generates one:
-    a missing key is an operator error (run `init`), not something
-    propose/loop/apply may silently paper over."""
-    env_key = os.environ.get(KEY_ENV)
-    if env_key:
-        return env_key.encode("utf-8")
-    path = _key_file_path()
-    _check_key_path_outside_repo(path)
+def _validate_key_material(value: str, source: str) -> bytes:
+    """Strip + minimum-length check; never echoes the value."""
+    value = value.strip()
+    if len(value) < MIN_KEY_LENGTH:
+        raise KeyUnavailable(
+            f"evolution signing key from {source} is too weak "
+            f"({len(value)} chars, minimum {MIN_KEY_LENGTH}); "
+            "generate a strong key with "
+            "`python -m evolution.loop init` or set a longer "
+            f"{KEY_ENV}")
+    return value.encode("utf-8")
+
+
+def _read_key_file(path: Path) -> bytes:
+    """Read an existing key file with hygiene checks (N1): regular
+    file, no group/world access, minimum length. Fail closed."""
     try:
-        value = path.read_text(encoding="utf-8").strip()
+        st = path.stat()
     except OSError:
         raise KeyUnavailable(
             f"no evolution signing key found (looked at {path}); "
             "run `python -m evolution.loop init` to generate one, or "
             f"set {KEY_ENV} / {KEY_FILE_ENV}") from None
-    if not value:
-        raise KeyUnavailable(f"evolution signing key file is empty: {path}")
-    return value.encode("utf-8")
+    if not stat.S_ISREG(st.st_mode):
+        raise KeyUnavailable(
+            f"evolution signing key path is not a regular file: {path}")
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & 0o077:
+        raise KeyUnavailable(
+            f"evolution signing key file {path} is mode {mode:04o}; "
+            "refusing a group/world-accessible key — "
+            f"`chmod 600 {path}` if it is really yours, or delete it "
+            "and regenerate with `python -m evolution.loop init`")
+    try:
+        value = path.read_text(encoding="utf-8")
+    except OSError:
+        raise KeyUnavailable(
+            f"evolution signing key file unreadable: {path}") from None
+    return _validate_key_material(value, f"key file {path}")
+
+
+def _load_key() -> bytes:
+    """Signing key from env, else key file. Never generates one:
+    a missing key is an operator error (run `init`), not something
+    propose/loop/apply may silently paper over. A weak or
+    loose-permission key is refused the same way (N1). An empty or
+    whitespace-only env var counts as unset and falls through to
+    the key file."""
+    env_key = os.environ.get(KEY_ENV, "").strip()
+    if env_key:
+        return _validate_key_material(env_key, f"{KEY_ENV} env var")
+    path = _key_file_path()
+    _check_key_path_outside_repo(path)
+    return _read_key_file(path)
 
 
 def _ensure_key_file() -> str:
     """init-only: generate the key file if missing (0600, parent
-    0700), never overwrite an existing one. Returns a status line
-    that never contains the key value."""
-    if os.environ.get(KEY_ENV):
+    0700), never overwrite an existing one. An existing key is
+    validated (regular file, 0600-or-tighter, minimum length)
+    before being reported as kept — init success must imply a
+    usable key (N1). Returns a status line that never contains
+    the key value."""
+    env_key = os.environ.get(KEY_ENV, "").strip()
+    if env_key:
+        _validate_key_material(env_key, f"{KEY_ENV} env var")
         return f"signing key: using {KEY_ENV} from environment"
     path = _key_file_path()
     _check_key_path_outside_repo(path)
-    if path.exists():
+    if os.path.lexists(path):
+        _read_key_file(path)  # raises on loose/weak/empty/directory
         return f"signing key: existing key file kept ({path})"
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, stat.S_IRWXU)

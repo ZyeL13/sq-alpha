@@ -161,12 +161,17 @@ def compare(baseline: dict[str, Any], variant: dict[str, Any],
     ``mixed`` by ``pass_rate_unjudged``, never a clean ``variant`` —
     otherwise a judge outage silently removes the voice guard.
     The same applies to an opening-diversity win with no valid
-    judging. A ``variant`` verdict requires at least one valid
-    judge verdict (win, loss, or tie; ``invalid`` does not count).
+    judging. "Judged" requires valid verdicts (win, loss, or tie;
+    ``invalid`` does not count) on at least half the judged cases:
+    1 tie + 6 invalid is not a voice guard, it is a coin flip
+    wearing one (audit M1 residual). A judge-only variant win on
+    thinner evidence than that is ``mixed`` by ``judge_unjudged``;
+    a baseline verdict needs no such floor (conservative side).
     """
-    judged = bool(judge) and (
-        judge.get("variant", 0) + judge.get("baseline", 0)
-        + judge.get("tie", 0)) > 0
+    valid = (judge.get("variant", 0) + judge.get("baseline", 0)
+             + judge.get("tie", 0)) if judge else 0
+    total = valid + (judge.get("invalid", 0) if judge else 0)
+    judged = valid > 0 and valid * 2 >= total
     if variant["pass_rate"] != baseline["pass_rate"]:
         if variant["pass_rate"] < baseline["pass_rate"]:
             return {"verdict": "baseline", "by": "pass_rate"}
@@ -179,6 +184,8 @@ def compare(baseline: dict[str, Any], variant: dict[str, Any],
         wins = judge.get("variant", 0)
         losses = judge.get("baseline", 0)
         if wins != losses:
+            if wins > losses and not judged:
+                return {"verdict": "mixed", "by": "judge_unjudged"}
             verdict = "variant" if wins > losses else "baseline"
             return {"verdict": verdict, "by": "judge"}
     if variant["opening_reuse"] != baseline["opening_reuse"]:

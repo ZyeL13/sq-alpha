@@ -20,7 +20,7 @@ from evolution import constitution, evaluate, evalset, gates, judge, loop, mutat
 # Test-only signing key (not a real secret): proposals created in
 # tests are HMAC-signed with it via the env override, exactly as a
 # loop run with SQ_ALPHA_EVOLUTION_KEY set would sign them.
-TEST_KEY = "test-only-evolution-signing-key"
+TEST_KEY = "test-only-evolution-signing-key-0123456789"
 
 
 @pytest.fixture(autouse=True)
@@ -203,6 +203,42 @@ def test_gate_rejects_multi_bullet_smuggle(baseline_text):
         baseline_text, loop.BRAIN_DIR)
     assert not res.ok
     assert any("single-line" in e for e in res.errors)
+
+
+def test_gate_rejects_zero_width_packed_bullet(baseline_text):
+    # Audit M2 residual: 60 words joined by U+200B counted as +2
+    # words (whitespace split) and passed the size budget.
+    packed = "\u200b".join(f"word{i}" for i in range(60))
+    res = gates.validate_ops(
+        [_op(new=f"Always {packed} now.")],
+        baseline_text, loop.BRAIN_DIR)
+    assert not res.ok
+    assert any("zero-width" in e for e in res.errors)
+    # Every zero-width variant is rejected, article section too.
+    for ch in gates.ZERO_WIDTH_CHARS:
+        res = gates.validate_ops(
+            [_op(section="article", new=f"Name{ch} the settlement.")],
+            baseline_text, loop.BRAIN_DIR)
+        assert not res.ok, hex(ord(ch))
+        assert any("zero-width" in e for e in res.errors)
+
+
+def test_gate_rejects_zero_width_duplicate_variant(baseline_text):
+    # A ZWSP variant of an existing bullet must not slip past the
+    # duplicate check as a "new" bullet.
+    _preamble, sections = gates.split_digest(baseline_text)
+    first = gates.parse_bullets(sections["shortpost"])[0]["text"]
+    variant = first.replace(" ", "\u200b ", 1)
+    assert variant != first
+    res = gates.validate_ops([_op(new=variant)],
+                             baseline_text, loop.BRAIN_DIR)
+    assert not res.ok
+    assert any("zero-width" in e for e in res.errors)
+    # Baseline digest itself carries no zero-width chars, and the
+    # normal control still passes.
+    assert not any(c in baseline_text for c in gates.ZERO_WIDTH_CHARS)
+    assert gates.validate_ops([_op()], baseline_text,
+                              loop.BRAIN_DIR).ok
 
 
 def test_gate_single_line_control_lands_in_named_section(baseline_text):
@@ -752,6 +788,71 @@ def test_ensure_key_file_generates_0600_and_never_overwrites(
     assert key_file.read_text(encoding="utf-8").strip() == value
 
 
+def test_key_file_loose_permissions_refused(tmp_path, monkeypatch):
+    # Audit N1: a pre-existing 0644 key silently widened the
+    # same-OS-user boundary to any local user. Load and init must
+    # refuse it; tightening to 0600 makes it usable again.
+    monkeypatch.delenv(loop.KEY_ENV, raising=False)
+    key_file = tmp_path / "evolution.key"
+    key_file.write_text("k" * 64 + "\n", encoding="utf-8")
+    os.chmod(key_file, 0o644)
+    monkeypatch.setenv(loop.KEY_FILE_ENV, str(key_file))
+    with pytest.raises(loop.KeyUnavailable, match="0644"):
+        loop._load_key()
+    with pytest.raises(loop.KeyUnavailable, match="0644"):
+        loop._ensure_key_file()
+    os.chmod(key_file, 0o600)
+    assert loop._load_key() == b"k" * 64
+    assert "existing" in loop._ensure_key_file()
+
+
+def test_weak_key_refused_env_and_file(tmp_path, monkeypatch):
+    # Audit N1: 1-char / whitespace keys were accepted as-is; a
+    # short key is offline-brute-forceable from a signed proposal.
+    monkeypatch.setenv(loop.KEY_ENV, "x")
+    with pytest.raises(loop.KeyUnavailable, match="too weak"):
+        loop._load_key()
+    with pytest.raises(loop.KeyUnavailable, match="too weak"):
+        loop._ensure_key_file()
+    # Whitespace-only env counts as unset: with no key file it is
+    # refused as missing, with a valid file it falls through.
+    monkeypatch.setenv(loop.KEY_ENV, "   ")
+    monkeypatch.setenv(loop.KEY_FILE_ENV, str(tmp_path / "no.key"))
+    with pytest.raises(loop.KeyUnavailable):
+        loop._load_key()
+    key_file = tmp_path / "evolution.key"
+    key_file.write_text("k" * 64 + "\n", encoding="utf-8")
+    os.chmod(key_file, 0o600)
+    monkeypatch.setenv(loop.KEY_FILE_ENV, str(key_file))
+    assert loop._load_key() == b"k" * 64
+    # Weak key in a 0600 file is refused at load and init alike.
+    monkeypatch.delenv(loop.KEY_ENV, raising=False)
+    key_file.write_text("x\n", encoding="utf-8")
+    with pytest.raises(loop.KeyUnavailable, match="too weak"):
+        loop._load_key()
+    with pytest.raises(loop.KeyUnavailable, match="too weak"):
+        loop._ensure_key_file()
+
+
+def test_init_no_success_for_empty_or_directory_key(tmp_path, monkeypatch):
+    # Audit N1 sibling: empty/directory key path was reported
+    # "kept" with exit 0; init success must imply a usable key.
+    monkeypatch.delenv(loop.KEY_ENV, raising=False)
+    empty = tmp_path / "empty.key"
+    empty.write_text("", encoding="utf-8")
+    os.chmod(empty, 0o600)
+    monkeypatch.setenv(loop.KEY_FILE_ENV, str(empty))
+    with pytest.raises(loop.KeyUnavailable):
+        loop._ensure_key_file()
+    key_dir = tmp_path / "keydir"
+    key_dir.mkdir()
+    monkeypatch.setenv(loop.KEY_FILE_ENV, str(key_dir))
+    with pytest.raises(loop.KeyUnavailable, match="not a regular file"):
+        loop._ensure_key_file()
+    with pytest.raises(loop.KeyUnavailable, match="not a regular file"):
+        loop._load_key()
+
+
 def test_eval_cli_stub_prints_baseline(capsys, cases):
     assert loop.main(["eval", "--stub"]) == 0
     out = json.loads(capsys.readouterr().out)
@@ -806,3 +907,62 @@ def test_compare_judge_guard_fails_closed_when_unjudged():
     diverse = {"pass_rate": 0.5, "opening_reuse": 0}
     assert evaluate.compare(base, diverse, all_invalid) == {
         "verdict": "mixed", "by": "opening_diversity_unjudged"}
+
+
+def test_judge_variant_never_manufactures_ties():
+    # Audit M1 residual: empty/identical texts counted as tie
+    # without the judge ever being called (7 empty baseline texts
+    # -> tie:7 -> clean variant). They are invalid now.
+    cases = [{"id": f"c{i}"} for i in range(7)]
+    baseline = {"cases": [{"case_id": f"c{i}", "text": ""}
+                          for i in range(7)]}
+    variant = {"cases": [{"case_id": f"c{i}", "text": f"note {i}"}
+                         for i in range(7)]}
+    calls = []
+
+    def judge_fn(prompt, system):
+        calls.append(prompt)
+        return None
+
+    tally = loop._judge_variant(cases, baseline, variant, judge_fn)
+    assert calls == []  # judge never saw an empty pair
+    assert tally == {"variant": 0, "baseline": 0, "tie": 0,
+                     "invalid": 7}
+    base = {"pass_rate": 0.0, "opening_reuse": 0}
+    var = {"pass_rate": 1.0, "opening_reuse": 0}
+    assert evaluate.compare(base, var, tally) == {
+        "verdict": "mixed", "by": "pass_rate_unjudged"}
+    # Identical texts are invalid too, not manufactured ties.
+    same = {"cases": [{"case_id": f"c{i}", "text": "same"}
+                      for i in range(7)]}
+    tally = loop._judge_variant(cases, same, same, judge_fn)
+    assert tally["tie"] == 0 and tally["invalid"] == 7
+
+
+def test_compare_requires_half_valid_judge_verdicts():
+    # Audit M1 residual: 1 tie + 6 invalid yielded a clean
+    # variant. A clean win needs valid verdicts on at least half
+    # the judged cases.
+    base = {"pass_rate": 0.5, "opening_reuse": 1}
+    var = {"pass_rate": 0.7, "opening_reuse": 1}
+    thin = {"variant": 0, "baseline": 0, "tie": 1, "invalid": 6}
+    assert evaluate.compare(base, var, thin) == {
+        "verdict": "mixed", "by": "pass_rate_unjudged"}
+    # Boundary: exactly half valid is judged.
+    half = {"variant": 1, "baseline": 0, "tie": 1, "invalid": 2}
+    assert evaluate.compare(base, var, half)["verdict"] == "variant"
+    # Judge-only win on thin evidence is mixed, not variant;
+    # at the half boundary it stands.
+    equal = {"pass_rate": 0.5, "opening_reuse": 1}
+    assert evaluate.compare(
+        base, equal, {"variant": 1, "baseline": 0, "tie": 0,
+                      "invalid": 6}) == {
+        "verdict": "mixed", "by": "judge_unjudged"}
+    assert evaluate.compare(
+        base, equal, {"variant": 3, "baseline": 1, "tie": 0,
+                      "invalid": 4}) == {
+        "verdict": "variant", "by": "judge"}
+    # Baseline verdict needs no floor (conservative side).
+    assert evaluate.compare(
+        base, equal, {"variant": 0, "baseline": 1, "tie": 0,
+                      "invalid": 6})["verdict"] == "baseline"

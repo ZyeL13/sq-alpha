@@ -50,14 +50,19 @@ The stub never touches the network.
 3. **Gates** — schema, source citation, verbatim anchor for
    replace/remove, size budget (+30 words per section, cap 260),
    retention (≥80% baseline bullets kept verbatim), no duplicates,
-   rendered digest still parses. A failing candidate is discarded
+   single-line bullets with no zero-width characters, rendered
+   digest still parses. A failing candidate is discarded
    before any eval spend.
 4. **Evaluate** — minibatch (first 3 cases) first; a candidate that
    loses there is dropped. Then the full set, then the blind pairwise
    judge (`evolution/judge.py`). Ranking: pass rate → judge wins →
    opening diversity. A tie keeps the baseline. If the pass rate goes
    up but the blind judge prefers the baseline, the verdict is
-   `mixed` — `apply` refuses it without `--force`.
+   `mixed` — `apply` refuses it without `--force`. The judge guard
+   fails closed: empty/identical draft pairs are invalid, never
+   manufactured ties, and a clean `variant` needs valid judge
+   verdicts on at least half the judged cases — thinner evidence
+   (judge outage, unparseable replies) is `mixed`, not a win.
 5. **Proposal** — `evolution/proposals/<id>/` with `distilled.md`,
    `proposal.json`, `REPORT.md`, HMAC-signed (see below).
    **`content-brain/` is untouched.**
@@ -89,6 +94,12 @@ Key management:
   silently — a missing key is an error telling you to run `init`.
 - A key file inside the repo tree is refused. The key value is
   never printed, logged, committed, or written into a proposal.
+- Key hygiene: a pre-existing key file looser than 0600, a
+  non-regular key path (directory, empty file), or key material
+  shorter than 32 chars (env or file) is refused at `init`,
+  `propose`/`loop`, and `apply` — never silently accepted or
+  tightened. `chmod 600` a loose key file yourself if it is
+  really yours, or delete it and re-run `init`.
 
 Threat model: proposal-directory, commit, and PR writers — and
 LLM processes (reflector/judge) — without key access cannot forge
