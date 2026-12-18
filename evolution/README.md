@@ -50,8 +50,10 @@ The stub never touches the network.
 3. **Gates** — schema, source citation, verbatim anchor for
    replace/remove, size budget (+30 words per section, cap 260),
    retention (≥80% baseline bullets kept verbatim), no duplicates,
-   single-line bullets with no zero-width characters, rendered
-   digest still parses. A failing candidate is discarded
+   single-line bullets of at most 30 words, rendered digest still
+   parses. Words are counted as alphanumeric tokens, so words
+   packed together with invisible joiner characters count at
+   their true number against both caps. A failing candidate is discarded
    before any eval spend.
 4. **Evaluate** — minibatch (first 3 cases) first; a candidate that
    loses there is dropped. Then the full set, then the blind pairwise
@@ -63,6 +65,8 @@ The stub never touches the network.
    manufactured ties, and a clean `variant` needs valid judge
    verdicts on at least half the judged cases — thinner evidence
    (judge outage, unparseable replies) is `mixed`, not a win.
+   Judge scores must be finite numbers in [0, 10] with a winner
+   field agreeing with them; anything else is an invalid reply.
 5. **Proposal** — `evolution/proposals/<id>/` with `distilled.md`,
    `proposal.json`, `REPORT.md`, HMAC-signed (see below).
    **`content-brain/` is untouched.**
@@ -99,7 +103,11 @@ Key management:
   shorter than 32 chars (env or file) is refused at `init`,
   `propose`/`loop`, and `apply` — never silently accepted or
   tightened. `chmod 600` a loose key file yourself if it is
-  really yours, or delete it and re-run `init`.
+  really yours, or delete it and re-run `init`. The key file's
+  parent directory is checked too: a group/world-writable parent
+  (without the sticky bit) lets another local user rename and
+  replace the key, so it is refused the same way. Ancestors
+  above the parent are not checked.
 
 Threat model: proposal-directory, commit, and PR writers — and
 LLM processes (reflector/judge) — without key access cannot forge

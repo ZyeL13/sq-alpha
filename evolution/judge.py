@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from typing import Any, Callable, Optional
 
@@ -58,6 +59,20 @@ def build_judge_prompt(case: dict[str, Any], text_a: str,
         + "\n\nScore both drafts and pick the winner as JSON only.")
 
 
+def _valid_score(raw: Any) -> Optional[float]:
+    """A judge score is a finite JSON number in [0, 10]. Booleans,
+    numeric strings, NaN/Infinity (which Python's json accepts as
+    literals) and out-of-range values are invalid replies, not
+    scores — NaN comparisons fall through to tie, so accepting
+    them manufactures ties (audit M1 residual)."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    value = float(raw)
+    if not math.isfinite(value) or not 0.0 <= value <= 10.0:
+        return None
+    return value
+
+
 def _parse_reply(reply: Optional[str]) -> Optional[dict]:
     if not reply or not isinstance(reply, str):
         return None
@@ -73,14 +88,17 @@ def _parse_reply(reply: Optional[str]) -> Optional[dict]:
     scores = data.get("scores")
     if not isinstance(scores, dict):
         return None
-    a_raw, b_raw = scores.get("A"), scores.get("B")
-    if a_raw is None or b_raw is None:
+    a = _valid_score(scores.get("A"))
+    b = _valid_score(scores.get("B"))
+    if a is None or b is None:
         return None
-    try:
-        a, b = float(a_raw), float(b_raw)
-    except (TypeError, ValueError):
+    # The winner field must agree with the scores; a missing,
+    # malformed or contradicting winner is an invalid reply, not
+    # something to silently override with the scores.
+    expected = "A" if a > b else "B" if b > a else "tie"
+    if data.get("winner") != expected:
         return None
-    return {"A": a, "B": b, "winner": data.get("winner"),
+    return {"A": a, "B": b, "winner": expected,
             "notes": data.get("notes", "")}
 
 

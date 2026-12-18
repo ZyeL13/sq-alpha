@@ -199,9 +199,39 @@ def _validate_key_material(value: str, source: str) -> bytes:
     return value.encode("utf-8")
 
 
+def _check_key_parent_dir(path: Path) -> None:
+    """Refuse a key whose parent directory is replaceable (A1).
+
+    Directory write permission governs rename: a 0600 key in a
+    group/world-writable parent can be renamed aside and replaced
+    with an attacker's key, widening the same-OS-user boundary
+    exactly as a 0644 key file did. A writable parent WITH the
+    sticky bit (e.g. /tmp, 1777) does not let others rename
+    entries they do not own, so it is not refused. Scope is the
+    immediate parent (auditor acceptance): ancestors above it are
+    not checked — a writable grandparent can rename the parent
+    directory itself, which remains a documented residual, and
+    checking every ancestor false-refuses common group-writable
+    home/workspace setups."""
+    parent = path.resolve().parent
+    try:
+        mode = parent.stat().st_mode
+    except OSError:
+        return
+    if mode & 0o022 and not mode & stat.S_ISVTX:
+        raise KeyUnavailable(
+            f"evolution signing key directory {parent} is "
+            f"mode {stat.S_IMODE(mode):04o} (group/world-"
+            "writable): the key file could be renamed and "
+            "replaced by another local user — refusing. "
+            f"`chmod 700 {parent}` or move the key under a "
+            "directory only you can write")
+
+
 def _read_key_file(path: Path) -> bytes:
-    """Read an existing key file with hygiene checks (N1): regular
-    file, no group/world access, minimum length. Fail closed."""
+    """Read an existing key file with hygiene checks (N1/A1):
+    regular file, no group/world access, parent not
+    group/world-writable, minimum length. Fail closed."""
     try:
         st = path.stat()
     except OSError:
@@ -212,6 +242,7 @@ def _read_key_file(path: Path) -> bytes:
     if not stat.S_ISREG(st.st_mode):
         raise KeyUnavailable(
             f"evolution signing key path is not a regular file: {path}")
+    _check_key_parent_dir(path)
     mode = stat.S_IMODE(st.st_mode)
     if mode & 0o077:
         raise KeyUnavailable(
@@ -260,6 +291,9 @@ def _ensure_key_file() -> str:
         return f"signing key: existing key file kept ({path})"
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, stat.S_IRWXU)
+    # The parent was just tightened to 0700; verify it (a shared
+    # pre-existing parent is chmodded, per existing behavior).
+    _check_key_parent_dir(path)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         os.write(fd, (secrets.token_hex(32) + "\n").encode("utf-8"))

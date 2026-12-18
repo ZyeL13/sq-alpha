@@ -23,11 +23,18 @@ from the GEPA pattern, implemented as plain code:
                     one) while gate accounting sees one bullet (H1).
                     After rendering, gate accounting is also checked
                     against the runtime parser's sections.
-  * zero-width    — new bullet text may not contain zero-width
-                    characters (U+200B/C/D, U+FEFF, U+2060): word
-                    counting splits on whitespace, so ZWSP-joined
-                    words pack under the size budget invisibly and
-                    land in the rendered digest (audit M2).
+  * word counting — words are counted as alphanumeric tokens, not
+                    whitespace-separated chunks: any character that
+                    is not a letter/number (whitespace, punctuation,
+                    zero-width and other invisible joiners) separates
+                    tokens, so words packed with invisible joiners
+                    count at their true number and the size budget
+                    rejects them by arithmetic (audit M2/M2-R). Each
+                    new bullet is also capped at MAX_BULLET_WORDS
+                    tokens, the documented reflector contract.
+                    Duplicate/anchor comparison uses the same token
+                    sequence, so joiner variants of an existing
+                    bullet are duplicates, not new bullets.
 
 The gates never call a model. If a gate fails, the candidate is
 rejected before any evaluation spend.
@@ -35,6 +42,7 @@ rejected before any evaluation spend.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -45,7 +53,7 @@ MIN_RETENTION = 0.8
 GROWTH_WORDS = 30
 MAX_SECTION_WORDS = 260
 MAX_OPS = 3
-ZERO_WIDTH_CHARS = "\u200b\u200c\u200d\ufeff\u2060"
+MAX_BULLET_WORDS = 30
 
 _SOURCE_RE = re.compile(
     r"(rules|hooks|skeletons|post-patterns|examples)\.md\s*§\s*(\d+)")
@@ -120,12 +128,47 @@ def parse_bullets(lines: list[str]) -> list[dict[str, Any]]:
     return bullets
 
 
+def _is_token_char(ch: str) -> bool:
+    """Letters/numbers are token characters; everything else
+    (whitespace, punctuation, symbols, combining/format marks,
+    zero-width and other invisible joiners) separates tokens.
+    Filler letters (e.g. Hangul fillers, category Lo but invisible)
+    are separators too — they exist only to occupy a slot."""
+    if unicodedata.category(ch)[0] not in "LN":
+        return False
+    return "FILLER" not in unicodedata.name(ch, "")
+
+
+def _tokens(text: str) -> list[str]:
+    """Alphanumeric tokens; an apostrophe or hyphen between token
+    characters joins (``don't``, ``seven-day`` count once), every
+    other non-token character separates — including invisible
+    joiners, so packed words count at their true number."""
+    tokens: list[str] = []
+    cur: list[str] = []
+    for i, ch in enumerate(text):
+        if _is_token_char(ch):
+            cur.append(ch)
+        elif (ch in "'\u2019-" and cur and i + 1 < len(text)
+              and _is_token_char(text[i + 1])):
+            cur.append(ch)
+        elif cur:
+            tokens.append("".join(cur))
+            cur = []
+    if cur:
+        tokens.append("".join(cur))
+    return tokens
+
+
 def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
+    """Token-sequence normal form for duplicate/anchor/retention
+    comparison: case, punctuation, whitespace and invisible joiners
+    do not make a bullet a different bullet."""
+    return " ".join(t.lower() for t in _tokens(text))
 
 
 def word_count(lines: list[str]) -> int:
-    return len(" ".join(lines).split())
+    return len(_tokens(" ".join(lines)))
 
 
 # ------------------------------------------------------------ sources
@@ -218,15 +261,17 @@ def validate_ops(ops: list[dict[str, Any]], baseline_text: str,
                     f"op {i}: 'new' must be a single-line bullet "
                     "(no newline or '## ' heading)")
                 continue
-            if any(c in new_text_op for c in ZERO_WIDTH_CHARS):
-                # ZWSP-joined words are invisible to word_count's
-                # whitespace split: 60 packed words counted +2 and
-                # passed the budget into either section (audit M2).
-                # Rejecting also keeps them out of the rendered
-                # digest and closes ZWSP duplicate/anchor variants.
+            bullet_words = len(_tokens(new_text_op))
+            if bullet_words > MAX_BULLET_WORDS:
+                # Documented reflector contract (each new bullet at
+                # most 30 words), previously prompt-only. Token
+                # counting means invisible-joiner packing cannot
+                # hide words from this cap or the section budget.
+                # No continue: duplicate/source errors still collect.
                 errors.append(
-                    f"op {i}: 'new' contains zero-width characters")
-                continue
+                    f"op {i}: 'new' bullet exceeds "
+                    f"{MAX_BULLET_WORDS} words "
+                    f"({bullet_words} counted)")
         if not str(op.get("rationale", "")).strip():
             errors.append(f"op {i}: missing 'rationale'")
         # Every op needs a citation, removes included (audit M2:
@@ -290,10 +335,11 @@ def validate_ops(ops: list[dict[str, Any]], baseline_text: str,
                         "accounting (runtime parser sees different "
                         "section content)")
                     continue
-                if len(parsed[s].split()) != candidate_words[s]:
+                runtime_words = word_count(parsed[s].splitlines())
+                if runtime_words != candidate_words[s]:
                     errors.append(
                         f"{s}: runtime word count "
-                        f"{len(parsed[s].split())} != gate count "
+                        f"{runtime_words} != gate count "
                         f"{candidate_words[s]}")
                 parsed_bullets = {_norm(b["text"]) for b in
                                   parse_bullets(parsed[s].splitlines())}

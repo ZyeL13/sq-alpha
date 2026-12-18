@@ -146,9 +146,9 @@ def test_gate_rejects_unknown_anchor(baseline_text):
 
 
 def test_gate_rejects_budget_overrun(baseline_text):
-    long_bullet = " ".join(["word"] * 60)
-    res = gates.validate_ops([_op(new=long_bullet)], baseline_text,
-                             loop.BRAIN_DIR)
+    # Three at-cap bullets grow the section past +30 words.
+    ops = [_op(new=" ".join([f"word{i}"] * 30)) for i in range(3)]
+    res = gates.validate_ops(ops, baseline_text, loop.BRAIN_DIR)
     assert not res.ok
     assert any("budget" in e for e in res.errors)
 
@@ -205,40 +205,75 @@ def test_gate_rejects_multi_bullet_smuggle(baseline_text):
     assert any("single-line" in e for e in res.errors)
 
 
-def test_gate_rejects_zero_width_packed_bullet(baseline_text):
-    # Audit M2 residual: 60 words joined by U+200B counted as +2
-    # words (whitespace split) and passed the size budget.
-    packed = "\u200b".join(f"word{i}" for i in range(60))
-    res = gates.validate_ops(
-        [_op(new=f"Always {packed} now.")],
-        baseline_text, loop.BRAIN_DIR)
-    assert not res.ok
-    assert any("zero-width" in e for e in res.errors)
-    # Every zero-width variant is rejected, article section too.
-    for ch in gates.ZERO_WIDTH_CHARS:
+# Invisible joiners from the round-4 audit sweep (M2-R): none of
+# these may hide words from the token-based word count.
+INVISIBLE_JOINERS = [
+    "\u00ad", "\u2062", "\u180e", "\u200e", "\u200f", "\u061c",
+    "\u202a", "\u2063", "\u2066", "\u034f", "\ufe0f", "\u2800",
+    "\u3164", "\ufffc", "\u0301", "\u200b", "\u200c", "\u200d",
+    "\ufeff", "\u2060",
+]
+
+
+def test_gate_rejects_invisible_joiner_packed_bullet(baseline_text):
+    # Audit M2/M2-R: 60 words joined by an invisible character
+    # counted as +2 under whitespace splitting and passed the size
+    # budget. Token counting sees all 60, in add and replace, in
+    # both sections.
+    for ch in ("\u00ad", "\u2062"):
+        packed = ch.join(f"word{i}" for i in range(60))
+        for section in ("shortpost", "article"):
+            res = gates.validate_ops(
+                [_op(section=section, new=f"Always {packed} now.")],
+                baseline_text, loop.BRAIN_DIR)
+            assert not res.ok, (hex(ord(ch)), section)
+            _pre, sections = gates.split_digest(baseline_text)
+            first = gates.parse_bullets(sections[section])[0]["text"]
+            res = gates.validate_ops(
+                [_op(section=section, action="replace_bullet",
+                     old=first, new=f"Always {packed} now.")],
+                baseline_text, loop.BRAIN_DIR)
+            assert not res.ok, (hex(ord(ch)), section, "replace")
+    # The whole audit sweep counts at true words, and a 2,000-word
+    # packing is rejected outright.
+    for ch in INVISIBLE_JOINERS:
+        packed = ch.join(f"word{i}" for i in range(60))
+        assert gates.word_count([packed]) == 60, hex(ord(ch))
         res = gates.validate_ops(
-            [_op(section="article", new=f"Name{ch} the settlement.")],
+            [_op(new=f"Always {packed} now.")],
             baseline_text, loop.BRAIN_DIR)
         assert not res.ok, hex(ord(ch))
-        assert any("zero-width" in e for e in res.errors)
+    huge = "\u00ad".join(f"word{i}" for i in range(2000))
+    assert not gates.validate_ops(
+        [_op(new=huge)], baseline_text, loop.BRAIN_DIR).ok
 
 
-def test_gate_rejects_zero_width_duplicate_variant(baseline_text):
-    # A ZWSP variant of an existing bullet must not slip past the
-    # duplicate check as a "new" bullet.
+def test_gate_rejects_invisible_joiner_duplicate_variant(baseline_text):
+    # A joiner variant of an existing bullet is the same bullet
+    # under token-sequence comparison, not a new one.
     _preamble, sections = gates.split_digest(baseline_text)
     first = gates.parse_bullets(sections["shortpost"])[0]["text"]
-    variant = first.replace(" ", "\u200b ", 1)
-    assert variant != first
-    res = gates.validate_ops([_op(new=variant)],
-                             baseline_text, loop.BRAIN_DIR)
-    assert not res.ok
-    assert any("zero-width" in e for e in res.errors)
-    # Baseline digest itself carries no zero-width chars, and the
-    # normal control still passes.
-    assert not any(c in baseline_text for c in gates.ZERO_WIDTH_CHARS)
+    for ch in ("\u200b", "\u00ad", "\u2063", "\u034f"):
+        variant = first.replace(" ", ch + " ", 1)
+        assert variant != first
+        res = gates.validate_ops([_op(new=variant)],
+                                 baseline_text, loop.BRAIN_DIR)
+        assert not res.ok, hex(ord(ch))
+        assert any("duplicate" in e for e in res.errors)
+    # Normal control still passes.
     assert gates.validate_ops([_op()], baseline_text,
                               loop.BRAIN_DIR).ok
+
+
+def test_token_word_counting_pins(baseline_text):
+    # Cashtags, figures, hyphenation and apostrophes count sanely.
+    assert gates.word_count(
+        ["$BTC up 3.5% on volume; don't chase seven-day highs."]) == 10
+    assert gates.word_count(["state-of-the-art, range-bound."]) == 2
+    # Baseline under token counting (whitespace count was 183/212):
+    # both sections stay under the 260 cap.
+    res = gates.validate_ops([_op()], baseline_text, loop.BRAIN_DIR)
+    assert res.baseline_words == {"shortpost": 189, "article": 215}
 
 
 def test_gate_single_line_control_lands_in_named_section(baseline_text):
@@ -374,6 +409,47 @@ def test_judge_parse_rejects_bad_scores():
     assert judge._parse_reply("nope") is None
     assert judge._parse_reply(
         '{"scores":{"A":9,"B":4},"winner":"A"}')["A"] == 9.0
+
+
+def test_judge_nan_and_bad_score_shapes_are_invalid():
+    # Audit M1 residual: NaN/Infinity literals (accepted by
+    # Python json) manufactured ties; bool/string/out-of-range
+    # scores and a contradicting winner were silently accepted.
+    bad = [
+        '{"scores":{"A":NaN,"B":NaN},"winner":"tie"}',
+        '{"scores":{"A":NaN,"B":5},"winner":"B"}',
+        '{"scores":{"A":Infinity,"B":Infinity},"winner":"tie"}',
+        '{"scores":{"A":999,"B":5},"winner":"A"}',
+        '{"scores":{"A":-5,"B":5},"winner":"B"}',
+        '{"scores":{"A":true,"B":5},"winner":"B"}',
+        '{"scores":{"A":"9","B":4},"winner":"A"}',
+        '{"scores":{"A":9,"B":4},"winner":"B"}',
+        '{"scores":{"A":9,"B":4},"winner":"tie"}',
+        '{"scores":{"A":9,"B":4}}',
+        '{"scores":{"A":5,"B":5},"winner":"A"}',
+    ]
+    for reply in bad:
+        assert judge._parse_reply(reply) is None, reply
+    # Legit scores, including boundary and genuine tie, still parse.
+    assert judge._parse_reply(
+        '{"scores":{"A":0,"B":10},"winner":"B"}')["B"] == 10.0
+    assert judge._parse_reply(
+        '{"scores":{"A":5,"B":5},"winner":"tie"}')["winner"] == "tie"
+    # NaN replies across the set tally invalid, so a pass-rate
+    # gain is mixed/unjudged, never a clean variant.
+    case = {"id": "C1", "snapshot": {}}
+    results = [judge.judge_pair(
+        case, "baseline text", "variant text",
+        lambda system, prompt: '{"scores":{"A":NaN,"B":NaN},'
+                               '"winner":"tie"}')
+        for _ in range(7)]
+    tally = judge.tally(results)
+    assert tally == {"variant": 0, "baseline": 0, "tie": 0,
+                     "invalid": 7}
+    verdict = evaluate.compare(
+        {"pass_rate": 0.5, "opening_reuse": 1},
+        {"pass_rate": 0.7, "opening_reuse": 1}, tally)
+    assert verdict == {"verdict": "mixed", "by": "pass_rate_unjudged"}
 
 
 # ------------------------------------------------------------ loop/proposal
@@ -804,6 +880,39 @@ def test_key_file_loose_permissions_refused(tmp_path, monkeypatch):
     os.chmod(key_file, 0o600)
     assert loop._load_key() == b"k" * 64
     assert "existing" in loop._ensure_key_file()
+
+
+def test_key_parent_dir_writable_refused(tmp_path, monkeypatch):
+    # Audit A1: a 0600 key in a 0777 parent can be renamed aside
+    # and replaced by another local user. Load/init/apply refuse;
+    # a 0755 (traverse-only) parent and the env key are unaffected.
+    proposal = _stub_proposal(tmp_path, monkeypatch)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    key_file = shared / "evolution.key"
+    key_file.write_text(TEST_KEY + "\n", encoding="utf-8")
+    os.chmod(key_file, 0o600)
+    os.chmod(shared, 0o777)
+    monkeypatch.delenv(loop.KEY_ENV, raising=False)
+    monkeypatch.setenv(loop.KEY_FILE_ENV, str(key_file))
+    with pytest.raises(loop.KeyUnavailable, match="0777"):
+        loop._load_key()
+    with pytest.raises(loop.KeyUnavailable, match="0777"):
+        loop._ensure_key_file()
+    distilled, exp = _redirect_apply_targets(tmp_path, monkeypatch)
+    before = distilled.read_text(encoding="utf-8")
+    assert loop.main(["apply", str(proposal)]) == 3
+    assert distilled.read_text(encoding="utf-8") == before
+    assert not exp.exists() or "variant" not in exp.read_text(
+        encoding="utf-8")
+    # Traverse-only parent protects the key: loads and applies.
+    os.chmod(shared, 0o755)
+    assert loop._load_key() == TEST_KEY.encode("utf-8")
+    assert "existing" in loop._ensure_key_file()
+    # Env key path never touches the filesystem checks.
+    os.chmod(shared, 0o777)
+    monkeypatch.setenv(loop.KEY_ENV, TEST_KEY)
+    assert loop._load_key() == TEST_KEY.encode("utf-8")
 
 
 def test_weak_key_refused_env_and_file(tmp_path, monkeypatch):
