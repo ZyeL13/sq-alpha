@@ -155,13 +155,25 @@ def compare(baseline: dict[str, Any], variant: dict[str, Any],
     A tie keeps the baseline: an edit must earn its place. A variant
     that raises the pass rate while the blind judge prefers the
     baseline (pass_rate+judge) is marked ``mixed`` so a human decides
-    — the judge is the voice guard.
+    — the judge is the voice guard. The guard fails CLOSED (audit
+    M1): a pass-rate gain with zero valid judge verdicts (judge
+    provider down, replies unparseable, or no judge run at all) is
+    ``mixed`` by ``pass_rate_unjudged``, never a clean ``variant`` —
+    otherwise a judge outage silently removes the voice guard.
+    The same applies to an opening-diversity win with no valid
+    judging. A ``variant`` verdict requires at least one valid
+    judge verdict (win, loss, or tie; ``invalid`` does not count).
     """
+    judged = bool(judge) and (
+        judge.get("variant", 0) + judge.get("baseline", 0)
+        + judge.get("tie", 0)) > 0
     if variant["pass_rate"] != baseline["pass_rate"]:
         if variant["pass_rate"] < baseline["pass_rate"]:
             return {"verdict": "baseline", "by": "pass_rate"}
         if judge and judge.get("baseline", 0) > judge.get("variant", 0):
             return {"verdict": "mixed", "by": "pass_rate+judge"}
+        if not judged:
+            return {"verdict": "mixed", "by": "pass_rate_unjudged"}
         return {"verdict": "variant", "by": "pass_rate"}
     if judge:
         wins = judge.get("variant", 0)
@@ -170,7 +182,10 @@ def compare(baseline: dict[str, Any], variant: dict[str, Any],
             verdict = "variant" if wins > losses else "baseline"
             return {"verdict": verdict, "by": "judge"}
     if variant["opening_reuse"] != baseline["opening_reuse"]:
-        verdict = "variant" if variant["opening_reuse"] < baseline["opening_reuse"] \
-            else "baseline"
-        return {"verdict": verdict, "by": "opening_diversity"}
+        if variant["opening_reuse"] < baseline["opening_reuse"]:
+            if not judged:
+                return {"verdict": "mixed",
+                        "by": "opening_diversity_unjudged"}
+            return {"verdict": "variant", "by": "opening_diversity"}
+        return {"verdict": "baseline", "by": "opening_diversity"}
     return {"verdict": "tie", "by": "equal"}

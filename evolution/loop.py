@@ -29,7 +29,9 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import hashlib
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -134,13 +136,66 @@ def _judge_variant(cases: list[dict[str, Any]], baseline: dict[str, Any],
     return judge.tally(results)
 
 
+# ------------------------------------------------------- proposal integrity
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _integrity_digest(*, proposal_id: str, summary: str,
+                      ops: list[dict[str, Any]], verdict: dict[str, Any],
+                      baseline_pass_rate: float,
+                      variant_pass_rate: float,
+                      baseline_distilled_sha256: str,
+                      proposal_distilled_text: str) -> str:
+    """SHA-256 over the canonical JSON of everything apply trusts.
+
+    Tamper-evidence, not authentication (audit H2): a forger with
+    write access can recompute a hash. What this binds is the
+    artifact the human reviewed — ops, verdict, pass rates, the
+    baseline the eval ran against, and the exact proposal
+    distilled.md — so editing any of them after creation (or
+    hand-writing a proposal.json with a fabricated verdict) is
+    detected at apply time instead of silently trusted. Apply
+    remains a deliberate human action.
+    """
+    core = {
+        "id": proposal_id,
+        "summary": summary,
+        "ops": ops,
+        "verdict": verdict,
+        "pass_rates": {"baseline": baseline_pass_rate,
+                       "variant": variant_pass_rate},
+        "baseline_distilled_sha256": baseline_distilled_sha256,
+        "proposal_distilled_text": proposal_distilled_text,
+    }
+    canonical = json.dumps(core, sort_keys=True, ensure_ascii=False,
+                           separators=(",", ":"))
+    return _sha256_text(canonical)
+
+
+def _sanitize_row_field(value: Any) -> str:
+    """One experiments-table cell: no newline or '|' can survive."""
+    return re.sub(r"[\r\n|]+", " ", str(value)).strip()
+
+
 def _write_proposal(proposal_id: str, ops: list[dict[str, Any]],
                     summary: str, gate: gates.GateResult,
                     baseline: dict[str, Any], variant: dict[str, Any],
                     verdict: dict[str, Any], mode: str,
                     candidates: list[dict[str, Any]] | None = None,
-                    judge_tally: dict[str, int] | None = None
+                    judge_tally: dict[str, int] | None = None,
+                    baseline_text: str | None = None
                     ) -> Path:
+    if baseline_text is None:
+        baseline_text = DISTILLED.read_text(encoding="utf-8")
+    baseline_hash = _sha256_text(baseline_text)
+    digest = _integrity_digest(
+        proposal_id=proposal_id, summary=summary, ops=ops,
+        verdict=verdict,
+        baseline_pass_rate=baseline["pass_rate"],
+        variant_pass_rate=variant["pass_rate"],
+        baseline_distilled_sha256=baseline_hash,
+        proposal_distilled_text=gate.new_text)
     out = PROPOSALS_DIR / proposal_id
     out.mkdir(parents=True, exist_ok=True)
     (out / "distilled.md").write_text(gate.new_text, encoding="utf-8")
@@ -150,6 +205,11 @@ def _write_proposal(proposal_id: str, ops: list[dict[str, Any]],
         "mode": mode,
         "summary": summary,
         "ops": ops,
+        "integrity": {
+            "algorithm": "sha256",
+            "digest": digest,
+            "baseline_distilled_sha256": baseline_hash,
+        },
         "gates": {"ok": gate.ok, "errors": gate.errors,
                   "baseline_words": gate.baseline_words,
                   "candidate_words": gate.candidate_words,
@@ -214,6 +274,12 @@ def _render_report(p: dict[str, Any]) -> str:
         f"(by {p['eval']['verdict']['by']})",
         "",
     ]
+    if p.get("integrity"):
+        lines += [f"**Integrity:** sha256 `{p['integrity']['digest']}` "
+                  "(binds ops, verdict, pass rates, baseline hash, and "
+                  "this proposal's distilled.md; apply refuses on "
+                  "mismatch or baseline drift)",
+                  ""]
     if p["eval"].get("judge"):
         j = p["eval"]["judge"]
         lines += [f"**Blind judge:** variant {j.get('variant', 0)} · "
@@ -364,7 +430,8 @@ def cmd_propose(args: argparse.Namespace) -> int:
     out = _write_proposal(pid, ops, summary, gate, baseline_eval,
                           variant_eval, verdict,
                           "stub" if args.stub else "live",
-                          judge_tally=tally)
+                          judge_tally=tally,
+                          baseline_text=baseline_text)
     shutil.rmtree(variant_dir, ignore_errors=True)
     print(f"proposal written: {out}")
     print(f"verdict: {verdict['verdict']} (by {verdict['by']}), "
@@ -474,7 +541,8 @@ def cmd_loop(args: argparse.Namespace) -> int:
                           baseline_eval, best["eval"], best["verdict"],
                           "stub" if args.stub else "live",
                           candidates=generations,
-                          judge_tally=best.get("tally"))
+                          judge_tally=best.get("tally"),
+                          baseline_text=baseline_text)
     print(f"proposal written: {out}")
     print(f"pass_rate {baseline_eval['pass_rate']:.2f} -> "
           f"{best['eval']['pass_rate']:.2f}; "
@@ -489,12 +557,54 @@ def cmd_apply(args: argparse.Namespace) -> int:
               file=sys.stderr)
         return 2
     proposal_dir = Path(args.proposal)
-    payload = json.loads((proposal_dir / "proposal.json").read_text(
-        encoding="utf-8"))
+    try:
+        payload = json.loads((proposal_dir / "proposal.json").read_text(
+            encoding="utf-8"))
+        proposal_text = (proposal_dir / "distilled.md").read_text(
+            encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        print(f"proposal unreadable: {exc}", file=sys.stderr)
+        return 3
     baseline_text = DISTILLED.read_text(encoding="utf-8")
+
+    # Integrity (audit H2): the verdict, ops, pass rates, baseline
+    # hash, and proposal distilled.md must match the digest bound at
+    # creation. A hand-written or post-review-edited proposal.json
+    # is refused here instead of trusted.
+    integrity = payload.get("integrity") or {}
+    try:
+        expected = _integrity_digest(
+            proposal_id=payload["id"], summary=payload["summary"],
+            ops=payload["ops"], verdict=payload["eval"]["verdict"],
+            baseline_pass_rate=payload["eval"]["baseline"]["pass_rate"],
+            variant_pass_rate=payload["eval"]["variant"]["pass_rate"],
+            baseline_distilled_sha256=integrity[
+                "baseline_distilled_sha256"],
+            proposal_distilled_text=proposal_text)
+    except (KeyError, TypeError) as exc:
+        print(f"proposal integrity data missing/invalid: {exc}",
+              file=sys.stderr)
+        return 3
+    if integrity.get("digest") != expected:
+        print("proposal integrity check FAILED: proposal.json or "
+              "distilled.md was edited after creation (or hand-forged); "
+              "refusing to apply", file=sys.stderr)
+        return 3
+    if _sha256_text(baseline_text) != integrity[
+            "baseline_distilled_sha256"]:
+        print("baseline distilled.md has drifted since this proposal "
+              "was evaluated; re-run the loop instead of applying a "
+              "stale verdict", file=sys.stderr)
+        return 3
+
     gate = gates.validate_ops(payload["ops"], baseline_text, BRAIN_DIR)
     if not gate.ok:
         print("GATE FAILED ON APPLY:\n- " + "\n- ".join(gate.errors),
+              file=sys.stderr)
+        return 3
+    if gate.new_text != proposal_text:
+        print("recomputed digest differs from the proposal's "
+              "distilled.md the human reviewed; refusing to apply",
               file=sys.stderr)
         return 3
     verdict = payload["eval"]["verdict"]["verdict"]
@@ -502,13 +612,29 @@ def cmd_apply(args: argparse.Namespace) -> int:
         print(f"proposal verdict is {verdict!r}, not 'variant'; "
               "use --force to apply anyway", file=sys.stderr)
         return 4
+
+    # Build and validate the experiments row BEFORE writing the brain
+    # (audit M7): a malformed payload or missing doc must not leave
+    # distilled.md changed with no log row.
+    if not EXPERIMENTS_DOC.exists():
+        print(f"experiments doc missing: {EXPERIMENTS_DOC}",
+              file=sys.stderr)
+        return 3
+    try:
+        row = (f"| {_dt.date.today().isoformat()} | "
+               f"content_brain_distilled | "
+               f"{_sanitize_row_field(payload['id'])} "
+               f"(candidate distilled.md) | baseline "
+               f"distilled.md | "
+               f"{_sanitize_row_field(payload['summary'])} — eval "
+               f"pass_rate "
+               f"{float(payload['eval']['baseline']['pass_rate']):.2f} -> "
+               f"{float(payload['eval']['variant']['pass_rate']):.2f}, "
+               f"verdict {_sanitize_row_field(verdict)} |")
+    except (KeyError, TypeError, ValueError) as exc:
+        print(f"proposal payload malformed: {exc}", file=sys.stderr)
+        return 3
     DISTILLED.write_text(gate.new_text, encoding="utf-8")
-    row = (f"| {_dt.date.today().isoformat()} | content_brain_distilled | "
-           f"{payload['id']} (candidate distilled.md) | baseline "
-           f"distilled.md | {payload['summary']} — eval pass_rate "
-           f"{payload['eval']['baseline']['pass_rate']:.2f} -> "
-           f"{payload['eval']['variant']['pass_rate']:.2f}, verdict "
-           f"{verdict} |")
     with EXPERIMENTS_DOC.open("a", encoding="utf-8") as fh:
         fh.write(row + "\n")
     print(f"applied {payload['id']} to content-brain/distilled.md")

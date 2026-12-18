@@ -4,8 +4,9 @@ A proposal is a list of ops on `content-brain/distilled.md` sections
 (``shortpost`` / ``article``). These gates are the hard constraints
 from the GEPA pattern, implemented as plain code:
 
-  * schema        — op has a known action/section, non-empty text,
-                    a rationale, and a source citation.
+  * schema        — 1-3 ops; each op has a known action/section,
+                    non-empty text, a rationale, and a source
+                    citation (removes included).
   * source exists — the citation (``rules.md §7``) must resolve to a
                     real heading in the frozen brain file.
   * anchor        — replace/remove must match an existing bullet
@@ -15,6 +16,13 @@ from the GEPA pattern, implemented as plain code:
   * retention     — at least 80% of the baseline bullets must survive
                     verbatim; the rest may be replaced/removed.
   * duplicates    — a new bullet may not duplicate an existing one.
+  * single-line   — new bullet text may not contain a newline or a
+                    ``## `` heading: the runtime parser re-parses the
+                    rendered digest line by line, so multi-line text
+                    could write into another section (or truncate
+                    one) while gate accounting sees one bullet (H1).
+                    After rendering, gate accounting is also checked
+                    against the runtime parser's sections.
 
 The gates never call a model. If a gate fails, the candidate is
 rejected before any evaluation spend.
@@ -31,6 +39,7 @@ ACTIONS = ("add_bullet", "replace_bullet", "remove_bullet")
 MIN_RETENTION = 0.8
 GROWTH_WORDS = 30
 MAX_SECTION_WORDS = 260
+MAX_OPS = 3
 
 _SOURCE_RE = re.compile(
     r"(rules|hooks|skeletons|post-patterns|examples)\.md\s*§\s*(\d+)")
@@ -167,6 +176,12 @@ def validate_ops(ops: list[dict[str, Any]], baseline_text: str,
     errors: list[str] = []
     if not isinstance(ops, list) or not ops:
         return GateResult(False, ["ops must be a non-empty list"])
+    if len(ops) > MAX_OPS:
+        # Documented contract is 1-3 ops (audit M2); the cap lived
+        # only in the reflector prompt, so 12 one-word adds passed.
+        return GateResult(
+            False,
+            [f"ops must contain 1-{MAX_OPS} ops (got {len(ops)})"])
     preamble, sections = split_digest(baseline_text)
     baseline_words = {s: word_count(sections.get(s, [])) for s in SECTIONS}
     baseline_bullets = {s: [_norm(b["text"])
@@ -189,12 +204,21 @@ def validate_ops(ops: list[dict[str, Any]], baseline_text: str,
         if action != "remove_bullet" and not str(op.get("new", "")).strip():
             errors.append(f"op {i}: missing 'new' text")
             continue
+        if action != "remove_bullet":
+            new_text_op = str(op.get("new", ""))
+            if ("\n" in new_text_op or "\r" in new_text_op
+                    or new_text_op.strip().startswith("## ")):
+                errors.append(
+                    f"op {i}: 'new' must be a single-line bullet "
+                    "(no newline or '## ' heading)")
+                continue
         if not str(op.get("rationale", "")).strip():
             errors.append(f"op {i}: missing 'rationale'")
-        if action != "remove_bullet":
-            src_err = check_source(str(op.get("source", "")), brain_dir)
-            if src_err:
-                errors.append(f"op {i}: {src_err}")
+        # Every op needs a citation, removes included (audit M2:
+        # uncited removes contradicted the documented contract).
+        src_err = check_source(str(op.get("source", "")), brain_dir)
+        if src_err:
+            errors.append(f"op {i}: {src_err}")
         if action in ("replace_bullet", "remove_bullet") \
                 and not str(op.get("old", "")).strip():
             errors.append(f"op {i}: {action} requires 'old'")
@@ -232,11 +256,40 @@ def validate_ops(ops: list[dict[str, Any]], baseline_text: str,
                 f"{s}: retention {retention[s]:.0%} < "
                 f"{MIN_RETENTION:.0%} (too many baseline bullets lost)")
 
-    # Re-parse the rendered digest to guarantee it still loads.
+    # Re-parse the rendered digest with the RUNTIME parser and require
+    # it to see exactly what the gates measured (H1): same section
+    # bodies, same word counts, same surviving baseline bullets. Any
+    # divergence (injected heading, truncation, smuggled bullets)
+    # fails the gate instead of reaching the production prompt.
     try:
         from generators.content_brain import _parse_digest
-        if _parse_digest(new_text) is None:
+        parsed = _parse_digest(new_text)
+        if parsed is None:
             errors.append("rendered digest does not parse as two sections")
+        else:
+            for s in SECTIONS:
+                gate_body = "\n".join(working.get(s, [])).strip()
+                if parsed[s] != gate_body:
+                    errors.append(
+                        f"{s}: rendered digest diverges from gate "
+                        "accounting (runtime parser sees different "
+                        "section content)")
+                    continue
+                if len(parsed[s].split()) != candidate_words[s]:
+                    errors.append(
+                        f"{s}: runtime word count "
+                        f"{len(parsed[s].split())} != gate count "
+                        f"{candidate_words[s]}")
+                parsed_bullets = {_norm(b["text"]) for b in
+                                  parse_bullets(parsed[s].splitlines())}
+                base = baseline_bullets[s]
+                parsed_retention = (
+                    round(sum(1 for b in base if b in parsed_bullets)
+                          / len(base), 3) if base else 1.0)
+                if parsed_retention != retention[s]:
+                    errors.append(
+                        f"{s}: runtime retention {parsed_retention} "
+                        f"!= gate retention {retention[s]}")
     except Exception as exc:  # pragma: no cover - defensive
         errors.append(f"digest parse check failed: {exc}")
 
