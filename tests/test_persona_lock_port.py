@@ -63,3 +63,41 @@ def test_validate_post_rejects_slop():
     ok, reason = validate_post(text, "ABC")
     assert not ok
     assert "Slop" in reason
+
+
+# Audit round 6 B1: the slop gate must be wired into the
+# generation-path validators (validate_shortpost / validate_note),
+# not only the pool backstop, so the retry loop re-rolls slop and
+# DRAFT_POOL_SIZE=1 cannot finalize it.
+def test_validate_shortpost_rejects_slop():
+    from generators.shortpost import validate_shortpost
+    text = ("$XYZ: Furthermore, the room stayed quiet while hands "
+            "passed the same coins between tables, and nobody at "
+            "the door looked up from the ledger they kept.")
+    ok, reason = validate_shortpost(text, "XYZ", {}, None, {})
+    assert not ok
+    assert reason.startswith("slop_violation:"), reason
+
+
+def test_validate_note_rejects_slop():
+    from generators.notes import validate_note
+    text = ("$BTC: Furthermore, a door gives way in an empty "
+            "house; no footsteps follow the foundation.")
+    ok, reason = validate_note(text, "BTC", "foundation")
+    assert not ok
+    assert reason.startswith("slop_violation:"), reason
+
+
+def test_slop_substring_false_positive_fixed():
+    # "as an airdrop" contains the substring "as an ai"; word-
+    # boundary matching must not reject it, while the real
+    # phrase still rejects.
+    clean = ("$ABC arrived as an airdrop for early wallets, and "
+             "the room has been quiet since the distribution.")
+    assert find_slop_issue(clean) is None
+    assert find_slop_issue("As an AI, I cannot say.") is not None
+
+
+def test_slop_curly_apostrophe_variant_rejected():
+    text = "Let\u2019s dive in and see what the tape is doing today."
+    assert find_slop_issue(text) is not None
