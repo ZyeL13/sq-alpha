@@ -271,9 +271,13 @@ def test_token_word_counting_pins(baseline_text):
         ["$BTC up 3.5% on volume; don't chase seven-day highs."]) == 10
     assert gates.word_count(["state-of-the-art, range-bound."]) == 2
     # Baseline under token counting (whitespace count was 183/212):
-    # both sections stay under the 260 cap.
+    # both sections stay under the 260 cap. Pin is explicit, not
+    # derived from the brain: an apply that shifts the count must
+    # fail here visibly and update the pin in the same commit
+    # (audit round 7, C1 — proposal 20261230-053652 moved
+    # shortpost 189 -> 210 and this pin was left stale).
     res = gates.validate_ops([_op()], baseline_text, loop.BRAIN_DIR)
-    assert res.baseline_words == {"shortpost": 189, "article": 215}
+    assert res.baseline_words == {"shortpost": 210, "article": 215}
 
 
 def test_gate_single_line_control_lands_in_named_section(baseline_text):
@@ -307,11 +311,11 @@ def test_gate_remove_requires_citation(baseline_text):
     res = gates.validate_ops([uncited], baseline_text, loop.BRAIN_DIR)
     assert not res.ok
     assert any("source" in e for e in res.errors)
-    # Cited remove within retention (5/6 kept) passes.
+    # Cited remove within retention (6/7 kept) passes.
     cited = {**uncited, "source": "rules.md §2"}
     res = gates.validate_ops([cited], baseline_text, loop.BRAIN_DIR)
     assert res.ok, res.errors
-    assert res.retention["shortpost"] == 0.833
+    assert res.retention["shortpost"] == 0.857
     # A citation to a nonexistent heading is still rejected.
     bad = {**uncited, "source": "rules.md §20"}
     res = gates.validate_ops([bad], baseline_text, loop.BRAIN_DIR)
@@ -1134,11 +1138,15 @@ def test_baseline_subset_rate_reuses_measured_outcomes():
 
 
 # ------------------------------------------------ audit round 6 fixes
-def _parity_probe(env_extra, pre_import=""):
+def _parity_probe(env_extra, pre_import="", dotenv_text=None):
     """Fresh interpreter: import evolution.loop under a flag env
-    and report the effective flags + env leak, as JSON."""
+    and report the effective flags + env leak, as JSON.
+    dotenv_text, when given, is written to a temp .env and
+    pointed at via SQ_ALPHA_EVOLUTION_DOTENV so the .env
+    channel is exercised without touching the repo .env."""
     import subprocess
     import sys
+    import tempfile
     code = (
         pre_import
         + "import json, os\n"
@@ -1153,11 +1161,23 @@ def _parity_probe(env_extra, pre_import=""):
         + "  'env': [os.environ.get(k) for k in flags],\n"
         + "  'restored': [getattr(config, f) for f in flags]}))\n")
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith("REBUILD_")}
+           if not k.startswith("REBUILD_")
+           and k != loop.DOTENV_ENV}
     env.update(env_extra)
-    out = subprocess.run([sys.executable, "-c", code], env=env,
-                         capture_output=True, text=True, timeout=120,
-                         cwd=str(loop.REPO_ROOT))
+    tmp = None
+    if dotenv_text is not None:
+        tmp = tempfile.NamedTemporaryFile(
+            "w", suffix=".env", delete=False)
+        tmp.write(dotenv_text)
+        tmp.close()
+        env[loop.DOTENV_ENV] = tmp.name
+    try:
+        out = subprocess.run([sys.executable, "-c", code], env=env,
+                             capture_output=True, text=True,
+                             timeout=120, cwd=str(loop.REPO_ROOT))
+    finally:
+        if tmp is not None:
+            os.unlink(tmp.name)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout.strip().splitlines()[-1])
 
@@ -1194,6 +1214,53 @@ def test_parity_config_first_import_order():
     # Parity is scoped to harness execution: the config-first
     # capture is restored afterwards, never leaked.
     assert got["restored"] == [False, False, False]
+
+
+def test_parity_dotenv_rollback_honoured_both_import_orders():
+    # A2-R (audit round 7): an explicit .env rollback (all
+    # three flags false) must be honoured on the normal
+    # loop-first CLI path exactly as config-first — never
+    # silently overridden to production-true.
+    dotenv = ("REBUILD_ANGLES=false\n"
+              "REBUILD_SCORING=false\n"
+              "REBUILD_SIMILARITY=false\n")
+    for pre in ("", "import config, generators.shortpost\n"):
+        got = _parity_probe({}, pre_import=pre,
+                            dotenv_text=dotenv)
+        assert got["config"] == [False, False, False], pre
+        assert got["shortpost"] == [False, False, False], pre
+        assert got["env"] == [None, None, None], pre
+        assert got["restored"] == [False, False, False], pre
+    # Operator env wins over .env, in both orders.
+    env = {"REBUILD_ANGLES": "true"}
+    for pre in ("", "import config, generators.shortpost\n"):
+        got = _parity_probe(env, pre_import=pre,
+                            dotenv_text=dotenv)
+        assert got["config"] == [True, False, False], pre
+        assert got["env"] == ["true", None, None], pre
+    # .env garbage parses like config._rebuild_flag (true),
+    # .env true with no env stays true.
+    got = _parity_probe(
+        {}, dotenv_text="REBUILD_ANGLES=garbage\n"
+                        "REBUILD_SCORING=true\n")
+    assert got["config"] == [True, True, True]
+
+
+def test_applied_proposal_bullet_accounted_in_brain(baseline_text):
+    # C1 (audit round 7): the applied proposal 20261230-053652
+    # bullet is accounted in the suite, so the next apply that
+    # shifts bullet count/words fails visibly instead of
+    # landing with zero test accounting.
+    _preamble, sections = gates.split_digest(baseline_text)
+    bullets = gates.parse_bullets(sections["shortpost"])
+    assert len(bullets) == 7
+    tide = [b for b in bullets if "the tide" in b["text"]]
+    assert len(tide) == 1
+    assert "generic market imagery" in tide[0]["text"]
+    # Curator rule: the source file carries the same rule.
+    post_patterns = (loop.BRAIN_DIR / "post-patterns.md").read_text(
+        encoding="utf-8")
+    assert "editorial_violation:the tide" in post_patterns
 
 
 def test_minibatch_default_sees_every_angle(cases):

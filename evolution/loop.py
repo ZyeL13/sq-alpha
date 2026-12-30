@@ -38,6 +38,7 @@ import secrets
 import shutil
 import stat
 import sys
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -51,49 +52,121 @@ from typing import Any, Callable, Optional
 # with REBUILD_ANGLES off, manufacturing too_short_words
 # failures production would not produce.
 #
-# Mechanism (audit round 6, A-H1 + A2): the expected value of
-# each flag is decided ONCE here — an explicit operator env
-# value is authoritative (parsed exactly like
-# config._rebuild_flag), an unset flag defaults to production
-# (true). Unset flags are seeded into os.environ only for the
-# imports below, then removed again so they cannot leak into
-# unrelated subprocesses (that broke test_dry_run_pool, which
-# inherits the test process env). Seeding alone is import-order
-# dependent: if config (or a generator module that copied the
-# flag by value) was imported before this module, it captured
-# the pre-seed values and parity silently never applied. So
+# Mechanism (audit round 6 A-H1 + A2, round 7 A2-R): the
+# expected value of each flag is resolved deterministically
+# from BOTH channels — the process environment and the repo
+# .env file config.py's load_dotenv() reads — never from
+# whichever channel happened to be loaded first. Precedence:
+# an explicit operator env value wins over .env, an explicit
+# .env value (including a false rollback) wins over the
+# production default, and a flag set in neither defaults to
+# production (true). Values parse exactly like
+# config._rebuild_flag. Resolving from os.environ alone was
+# import-order dependent: config-first, load_dotenv() had
+# already copied .env into os.environ; loop-first it had not,
+# so an explicit .env rollback was silently overridden on
+# the normal CLI path. load_dotenv() never overrides an
+# existing env var, so an env value that differs from the
+# .env value can only be the operator's, and an env value
+# equal to the .env value parses the same either way — that
+# is what makes the resolution order-independent.
+#
+# Unset flags are seeded into os.environ (with the resolved
+# value, not blindly "true") only for the imports below, then
+# removed again so they cannot leak into unrelated
+# subprocesses (that broke test_dry_run_pool, which inherits
+# the test process env). Seeding alone is still import-order
+# dependent for modules imported before this one, so
 # _parity_context (below) reconciles every loaded first-party
-# module to the expected value for the duration of each harness
-# command and restores afterwards. The measured validator
-# therefore does not depend on which module the operator (or
-# the test suite) imported first, every flag-set combination
-# imports cleanly, and parity never leaks into unrelated code
-# sharing the process.
+# module to the expected value for the duration of each
+# harness command and restores afterwards. The measured
+# validator therefore does not depend on which module the
+# operator (or the test suite) imported first, every flag-set
+# combination imports cleanly, and parity never leaks into
+# unrelated code sharing the process.
 _PARITY_FLAGS = ("REBUILD_ANGLES", "REBUILD_SCORING",
                  "REBUILD_SIMILARITY")
+# Test/operator hook: point parity at a specific .env file
+# instead of the repo-root one config.py loads.
+DOTENV_ENV = "SQ_ALPHA_EVOLUTION_DOTENV"
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _expected_flag(name: str) -> bool:
-    if name not in os.environ:
-        return True
-    return os.environ[name].strip().lower() not in (
+def _parse_flag(value: str) -> bool:
+    return value.strip().lower() not in (
         "false", "0", "no", "off", "")
 
 
-_PARITY_EXPECTED = {name: _expected_flag(name)
-                    for name in _PARITY_FLAGS}
+def _dotenv_flag_values() -> dict[str, str]:
+    """REBUILD_* values from the .env file, read directly so
+    the result does not depend on whether config.py's
+    load_dotenv() has already run."""
+    path = Path(os.environ.get(DOTENV_ENV)
+                or REPO_ROOT / ".env")
+    if not path.is_file():
+        return {}
+    try:
+        from dotenv import dotenv_values
+        raw = dotenv_values(path)
+    except Exception:
+        raw = {}
+        for line in path.read_text(
+                encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if line.startswith("export "):
+                line = line[7:].lstrip()
+            if "=" in line and not line.startswith("#"):
+                key, _, val = line.partition("=")
+                raw[key.strip()] = val.strip().strip("\"'")
+    return {name: raw[name] for name in _PARITY_FLAGS
+            if raw.get(name) is not None}
+
+
+def _parity_expected() -> dict[str, bool]:
+    """Resolved parity value per flag, recomputed on every
+    call so an env/.env change between commands is honoured
+    instead of a stale import-time snapshot."""
+    dotenv = _dotenv_flag_values()
+    expected: dict[str, bool] = {}
+    for name in _PARITY_FLAGS:
+        env_val = os.environ.get(name)
+        dotenv_val = dotenv.get(name)
+        if env_val is not None and env_val != dotenv_val:
+            expected[name] = _parse_flag(env_val)
+        elif dotenv_val is not None:
+            expected[name] = _parse_flag(dotenv_val)
+        elif env_val is not None:
+            expected[name] = _parse_flag(env_val)
+        else:
+            expected[name] = True
+    return expected
+
+
+def _natural_flag(name: str, dotenv: dict[str, str]) -> bool:
+    """What config.py would capture with no parity at all:
+    env, else .env (via load_dotenv), else its false
+    default. Used to restore modules first imported inside
+    a parity context."""
+    if name in os.environ:
+        return _parse_flag(os.environ[name])
+    if name in dotenv:
+        return _parse_flag(dotenv[name])
+    return False
+
+
 _PARITY_SEEDED = [name for name in _PARITY_FLAGS
                   if name not in os.environ]
-for _name in _PARITY_SEEDED:
-    os.environ[_name] = "true"
+for _name, _value in _parity_expected().items():
+    if _name in _PARITY_SEEDED:
+        os.environ[_name] = "true" if _value else "false"
 
-from evolution import constitution, evalset, evaluate, gates, judge, mutate, traces
-
-for _name in _PARITY_SEEDED:
-    os.environ.pop(_name, None)
-del _PARITY_SEEDED
-
-REPO_ROOT = Path(__file__).resolve().parent.parent
+try:
+    from evolution import constitution, evalset, evaluate, gates, judge, mutate, traces
+finally:
+    for _name in _PARITY_SEEDED:
+        os.environ.pop(_name, None)
+    del _PARITY_SEEDED
 BRAIN_DIR = REPO_ROOT / "content-brain"
 DISTILLED = BRAIN_DIR / "distilled.md"
 EVALSET_PATH = Path(__file__).resolve().parent / "evalset" / "cases.jsonl"
@@ -976,6 +1049,9 @@ def cmd_apply(args: argparse.Namespace) -> int:
     return 0
 
 
+_PARITY_LOCK = threading.RLock()
+
+
 @contextmanager
 def _parity_context():
     """Reconcile REBUILD_* flags to production parity for the
@@ -991,27 +1067,76 @@ def _parity_context():
     execution: every loaded first-party module carrying a
     REBUILD_* attribute is set to the expected value for the
     command, modules imported during the command read the
-    reconciled config, and originals are restored on exit.
+    reconciled config, os.environ carries the expected values
+    so child processes measure the same validator, and every
+    original — including modules first imported inside the
+    context, restored to their no-parity capture — is put
+    back on exit. Expected values are resolved fresh at entry
+    (env over .env over production default), so neither
+    import order nor an env flip between commands can make
+    the measured validator silently differ.
     """
     prefixes = ("generators.", "processors.", "schedulers.",
                 "evolution.")
-    saved: list[tuple[Any, str, bool]] = []
-    for module in list(sys.modules.values()):
+
+    def _first_party(module: Any) -> bool:
         if module is None:
-            continue
+            return False
         mod_name = getattr(module, "__name__", "") or ""
-        if mod_name != "config" and not mod_name.startswith(prefixes):
-            continue
-        for name, expected in _PARITY_EXPECTED.items():
-            current = getattr(module, name, None)
-            if isinstance(current, bool) and current != expected:
-                saved.append((module, name, current))
-                setattr(module, name, expected)
-    try:
-        yield
-    finally:
-        for module, name, original in saved:
-            setattr(module, name, original)
+        return mod_name == "config" or mod_name.startswith(prefixes)
+
+    with _PARITY_LOCK:
+        dotenv = _dotenv_flag_values()
+        expected = _parity_expected()
+        natural = {name: _natural_flag(name, dotenv)
+                   for name in _PARITY_FLAGS}
+        modules_before = set(sys.modules)
+        saved: list[tuple[Any, str, bool]] = []
+        env_saved: dict[str, Optional[str]] = {
+            name: os.environ.get(name) for name in _PARITY_FLAGS}
+        try:
+            for module in list(sys.modules.values()):
+                if not _first_party(module):
+                    continue
+                for name, want in expected.items():
+                    current = getattr(module, name, None)
+                    if isinstance(current, bool) and current != want:
+                        saved.append((module, name, current))
+                        setattr(module, name, want)
+            for name, want in expected.items():
+                os.environ[name] = "true" if want else "false"
+        except BaseException:
+            for module, name, original in saved:
+                setattr(module, name, original)
+            for name, original in env_saved.items():
+                if original is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = original
+            raise
+        try:
+            yield
+        finally:
+            for module, name, original in saved:
+                setattr(module, name, original)
+            # Modules first imported inside the context captured
+            # the reconciled values; restore them to the
+            # no-parity capture so parity does not leak through
+            # a fresh import.
+            for mod_name in set(sys.modules) - modules_before:
+                module = sys.modules.get(mod_name)
+                if not _first_party(module):
+                    continue
+                for name in _PARITY_FLAGS:
+                    current = getattr(module, name, None)
+                    if isinstance(current, bool) \
+                            and current != natural[name]:
+                        setattr(module, name, natural[name])
+            for name, original in env_saved.items():
+                if original is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = original
 
 
 def build_parser() -> argparse.ArgumentParser:
