@@ -64,6 +64,39 @@ MEME_TOKEN = {"symbol": "MEME", "price": 0.0121,
               "price_change_percent": 21.0, "volume_24h": 6_000_000,
               "range_position": 0.5}
 
+# --- Second case per angle (30 Dec 2026) -----------------------------
+# One case per angle made the verdict a coin flip: at samples=1 a
+# single case is 1/7 of the pass rate, and two live runs both
+# turned on one too_short_words case. Two cases per angle (12
+# total with the two angle-None seeds) halves that granularity
+# and covers each contract on both a gainers and a quiet/losers
+# tape. Symbols are fictional demo tokens like KITE/NOVA above.
+VELA_TOKEN = {"symbol": "VELA", "price": 3.18,
+              "price_change_percent": -8.4, "volume_24h": 9_400_000,
+              "volume_ratio_7d": 1.83, "high_24h": 3.52,
+              "low_24h": 3.11, "range_position": 0.17,
+              "btc_change_24h": -1.2}
+TIDE_TOKEN = {"symbol": "TIDE", "price": 0.642,
+              "price_change_percent": 1.2, "volume_24h": 21_000_000,
+              "volume_ratio_7d": 0.94, "high_24h": 0.668,
+              "low_24h": 0.621, "range_position": 0.45,
+              "btc_change_24h": 0.3}
+BRISK_TOKEN = {"symbol": "BRISK", "price": 12.75,
+               "price_change_percent": 9.1, "volume_24h": 4_200_000,
+               "volume_ratio_7d": 0.61, "high_24h": 13.02,
+               "low_24h": 11.58, "range_position": 0.81,
+               "btc_change_24h": 2.1}
+STILL_TOKEN = {"symbol": "STILL", "price": 1.04,
+               "price_change_percent": 0.3, "volume_24h": 88_000_000,
+               "volume_ratio_7d": 1.02, "high_24h": 1.06,
+               "low_24h": 1.02, "range_position": 0.5,
+               "btc_change_24h": -0.2}
+FRAME_TOKEN = {"symbol": "FRAME", "price": 27.40,
+               "price_change_percent": -3.1, "volume_24h": 15_600_000,
+               "volume_ratio_7d": 1.37, "high_24h": 29.85,
+               "low_24h": 26.90, "range_position": 0.17,
+               "btc_change_24h": 0.9}
+
 
 def _snapshot_from_token(token: dict) -> dict:
     """Derive a snapshot dict from token fields that exist."""
@@ -95,6 +128,16 @@ SEED_CASES: tuple[dict[str, Any], ...] = (
      "token": ORBIT_TOKEN, "snapshot": _snapshot_from_token(ORBIT_TOKEN)},
     {"id": "MEME-GAINERS", "category": "GAINERS", "angle": "structuralist",
      "token": MEME_TOKEN, "snapshot": _snapshot_from_token(MEME_TOKEN)},
+    {"id": "VELA-LOSERS", "category": "LOSERS", "angle": "skeptic",
+     "token": VELA_TOKEN, "snapshot": _snapshot_from_token(VELA_TOKEN)},
+    {"id": "TIDE-HOT", "category": "HOT", "angle": "observer",
+     "token": TIDE_TOKEN, "snapshot": _snapshot_from_token(TIDE_TOKEN)},
+    {"id": "BRISK-GAINERS", "category": "GAINERS", "angle": "contrarian",
+     "token": BRISK_TOKEN, "snapshot": _snapshot_from_token(BRISK_TOKEN)},
+    {"id": "STILL-HOT", "category": "HOT", "angle": "minimalist",
+     "token": STILL_TOKEN, "snapshot": _snapshot_from_token(STILL_TOKEN)},
+    {"id": "FRAME-LOSERS", "category": "LOSERS", "angle": "structuralist",
+     "token": FRAME_TOKEN, "snapshot": _snapshot_from_token(FRAME_TOKEN)},
 )
 
 

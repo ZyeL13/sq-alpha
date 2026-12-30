@@ -1075,3 +1075,59 @@ def test_compare_requires_half_valid_judge_verdicts():
     assert evaluate.compare(
         base, equal, {"variant": 0, "baseline": 1, "tie": 0,
                       "invalid": 6})["verdict"] == "baseline"
+
+
+# ------------------------------------------- reflector targeting (30 Dec)
+def test_validate_targets_rejects_unobserved_failure():
+    ops = [{"targets_failure": "number_not_in_snapshot"}]
+    errors = mutate.validate_targets(ops, {"too_short_words": 1})
+    assert errors and "number_not_in_snapshot" in errors[0]
+
+
+def test_validate_targets_accepts_observed_and_strips_detail():
+    ops = [{"targets_failure": "too_short_words:21"}]
+    assert mutate.validate_targets(ops, {"too_short_words": 2}) == []
+
+
+def test_validate_targets_no_observed_failures_enforces_nothing():
+    ops = [{"targets_failure": "number_not_in_snapshot"}]
+    assert mutate.validate_targets(ops, {}) == []
+
+
+def test_reflection_prompt_leads_with_current_eval_counts():
+    prompt = mutate.build_reflection_prompt(
+        "brain", {"counts": {"number_not_in_snapshot": 862}},
+        [{"case_id": "ORBIT-HOT", "reason": "too_short_words:21"}],
+        eval_summary={"total": 12, "passed": 11,
+                      "failure_counts": {"too_short_words": 1}})
+    assert '"failure_counts": {\n      "too_short_words": 1' in prompt
+    assert "deployment_traces_historical" in prompt
+    assert "targets_failure" in prompt
+    assert prompt.index("current_eval") < prompt.index(
+        "deployment_traces_historical")
+
+
+def test_evalset_two_cases_per_angle(cases):
+    from collections import Counter
+    counts = Counter(c["angle"] for c in cases)
+    for angle in ("skeptic", "observer", "contrarian",
+                  "minimalist", "structuralist"):
+        assert counts[angle] >= 2, angle
+    assert counts[None] >= 1
+
+
+def test_select_minibatch_stratifies_by_angle(cases):
+    mini = loop.select_minibatch(cases, 3)
+    assert len(mini) == 3
+    assert len({c["angle"] for c in mini}) == 3
+    assert loop.select_minibatch(cases, 99) == cases
+
+
+def test_baseline_subset_rate_reuses_measured_outcomes():
+    baseline = {"cases": [
+        {"case_id": "A", "ok": True},
+        {"case_id": "B", "ok": False},
+        {"case_id": "C", "ok": True},
+    ]}
+    assert loop._baseline_subset_rate(baseline, {"A", "B"}) == 0.5
+    assert loop._baseline_subset_rate(baseline, {"Z"}) == 0.0

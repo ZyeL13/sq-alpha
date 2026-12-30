@@ -2,7 +2,7 @@
 import re
 from collections import defaultdict
 from storage.post_history import get_recent_posts
-from prompts.styles import EDITORIAL_FORBIDDEN
+from prompts.styles import EDITORIAL_FORBIDDEN, SLOP_PHRASES
 
 # Patterns that indicate reasoning/planning (HARUS ditolak)
 REJECT_PATTERNS = [
@@ -233,6 +233,57 @@ def has_editorial_violation(content: str) -> str | None:
     return None
 
 
+# Hedge words: one is honest uncertainty, two or more in one post
+# is the hedge-stack that reads as generic AI caution. Whole-word
+# match so "might" inside another word never counts. Verified
+# 23 Dec 2026: no good fewshot post carries even one, so the >=2
+# bar cannot false-positive on the calibration set (the shrug
+# fewshot failed the Antigravity run; here it passes).
+_HEDGE_WORDS = (
+    "perhaps", "maybe", "might", "potentially", "possibly",
+    "arguably", "seemingly", "probably",
+)
+_HEDGE_RE = re.compile(
+    r"\b(?:" + "|".join(_HEDGE_WORDS) + r")\b", re.IGNORECASE)
+
+# Press-release openers: only slop when they open the post, so
+# they are checked against the first sentence, not the whole text.
+_SLOP_OPENERS = (
+    "in a groundbreaking",
+    "we're excited",
+    "we are excited",
+    "thrilled to announce",
+    "in a world where",
+    "let's dive in",
+    "lets dive in",
+)
+
+
+def find_slop_issue(content: str) -> str | None:
+    """Anti-slop gate (persona-lock port): corporate filler,
+    press-release openers, "as an AI", and hedge-stacks.
+
+    Returns a short reason string, or None when clean. Wired into
+    validate_post and validate_longform; the retry loop upstream
+    already re-rolls on any validation failure, so no separate
+    slop-retry path is needed in this tree.
+    """
+    if not content:
+        return None
+    lowered = content.lower()
+    for phrase in SLOP_PHRASES:
+        if phrase in lowered:
+            return f"slop phrase: {phrase}"
+    first = _first_sentence(content).lower()
+    for opener in _SLOP_OPENERS:
+        if first.startswith(opener):
+            return f"slop opener: {opener}"
+    hedges = _HEDGE_RE.findall(content)
+    if len(hedges) >= 2:
+        return f"hedge stack: {', '.join(h.lower() for h in hedges)}"
+    return None
+
+
 def has_double_symbol(content: str, symbol: str) -> bool:
     """Check if symbol appears more than twice"""
     if not content or not symbol:
@@ -410,6 +461,10 @@ def validate_post(content: str, symbol: str = None) -> tuple[bool, str]:
     if violation:
         return False, f"Editorial violation: {violation}"
 
+    slop = find_slop_issue(content)
+    if slop:
+        return False, f"Slop violation: {slop}"
+
     if len(content) < 100:
         return False, "Content too short"
 
@@ -475,6 +530,10 @@ def validate_longform(title: str, content: str, symbol: str = None) -> tuple[boo
     violation = has_editorial_violation(content)
     if violation:
         return False, f"Editorial violation: {violation}"
+
+    slop = find_slop_issue(content)
+    if slop:
+        return False, f"Slop violation: {slop}"
 
     content = re.sub(r'\$([A-Z]+)[\'"]?s\b', r'$\1', content)
 

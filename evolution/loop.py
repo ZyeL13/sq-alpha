@@ -41,7 +41,31 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+# Production parity: production runs with all three rebuild flags
+# on (.env on the VPS), and config.py reads them at import. The
+# harness clone's .env carries only provider keys, so without
+# this the eval measured a stricter-than-production validator —
+# e.g. the minimalist case prompt promises an 18-word floor
+# (build_shortpost_prompt) while validate_shortpost enforced 25
+# with REBUILD_ANGLES off, manufacturing too_short_words
+# failures production would not produce. setdefault keeps an
+# explicit operator env authoritative. The vars are removed
+# again right after the imports below: config has captured the
+# values by then, and leaving them in os.environ would leak
+# into unrelated subprocesses (it broke test_dry_run_pool,
+# which inherits the test process env).
+_PARITY_FLAGS_SET = [
+    flag for flag in ("REBUILD_ANGLES", "REBUILD_SCORING",
+                      "REBUILD_SIMILARITY")
+    if flag not in os.environ]
+for _flag in _PARITY_FLAGS_SET:
+    os.environ[_flag] = "true"
+
 from evolution import constitution, evalset, evaluate, gates, judge, mutate, traces
+
+for _flag in _PARITY_FLAGS_SET:
+    os.environ.pop(_flag, None)
+del _PARITY_FLAGS_SET, _flag
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BRAIN_DIR = REPO_ROOT / "content-brain"
@@ -121,7 +145,57 @@ def _stamp() -> str:
 def _reflection_inputs(baseline: dict[str, Any]) -> dict[str, Any]:
     failed = [{"case_id": c["case_id"], "reason": c["reason"]}
               for c in baseline["cases"] if not c["ok"]]
-    return {"failed_cases": failed}
+    return {
+        "failed_cases": failed,
+        "eval_summary": {
+            "total": baseline["total"],
+            "passed": baseline["passed"],
+            "failure_counts": baseline["failure_reasons"],
+        },
+    }
+
+
+def select_minibatch(cases: list[dict[str, Any]],
+                     size: int) -> list[dict[str, Any]]:
+    """First ``size`` cases covering distinct angles, then fill.
+
+    ``cases[:3]`` measured only the head of the seed list (two
+    angle-None cases + skeptic), so the minibatch gate never saw
+    the minimalist/contrarian/structuralist contracts the full
+    eval would judge. Stratify by angle first, preserve seed
+    order within each pass.
+    """
+    if size >= len(cases):
+        return list(cases)
+    picked: list[dict[str, Any]] = []
+    seen_angles: set[Any] = set()
+    for case in cases:
+        if len(picked) >= size:
+            break
+        if case.get("angle") not in seen_angles:
+            picked.append(case)
+            seen_angles.add(case.get("angle"))
+    for case in cases:
+        if len(picked) >= size:
+            break
+        if case not in picked:
+            picked.append(case)
+    return picked
+
+
+def _baseline_subset_rate(baseline: dict[str, Any],
+                          case_ids: set[str]) -> float:
+    """Baseline pass rate on a case subset, from the measured run.
+
+    Re-generating the minibatch baseline (the old behaviour)
+    compared the candidate against a fresh temperature-0.75
+    sample instead of the baseline the verdict uses, and paid
+    for the extra calls.
+    """
+    rows = [c for c in baseline["cases"] if c["case_id"] in case_ids]
+    if not rows:
+        return 0.0
+    return round(sum(1 for c in rows if c["ok"]) / len(rows), 4)
 
 
 def _judge_variant(cases: list[dict[str, Any]], baseline: dict[str, Any],
@@ -577,7 +651,8 @@ def _propose_once(cases: list[dict[str, Any]], traces_data: dict[str, Any],
     prompt = mutate.build_reflection_prompt(
         baseline_text, traces_data, inputs["failed_cases"],
         accepted_history=history.get("accepted"),
-        rejected_history=history.get("rejected"), notes=notes)
+        rejected_history=history.get("rejected"), notes=notes,
+        eval_summary=inputs["eval_summary"])
     if stub:
         reply = mutate.stub_reflect(baseline_text, traces_data,
                                     inputs["failed_cases"])
@@ -585,6 +660,18 @@ def _propose_once(cases: list[dict[str, Any]], traces_data: dict[str, Any],
         reply = _live_reflect(mutate.REFLECT_SYSTEM, prompt)
     ops, summary = mutate.parse_ops(reply)
     gate = gates.validate_ops(ops, baseline_text, BRAIN_DIR)
+    target_errors = mutate.validate_targets(
+        ops, inputs["eval_summary"]["failure_counts"])
+    if target_errors:
+        # Wrong-target reflection is a gate failure: discard
+        # before any evaluation spend, exactly like a schema or
+        # citation failure.
+        gate = gates.GateResult(
+            ok=False, errors=gate.errors + target_errors,
+            new_text=gate.new_text,
+            baseline_words=gate.baseline_words,
+            candidate_words=gate.candidate_words,
+            retention=gate.retention)
     return ops, summary, gate
 
 
@@ -672,16 +759,19 @@ def cmd_loop(args: argparse.Namespace) -> int:
             generations.append(record)
             continue
         variant_dir = _write_candidate_dir(gate.new_text, f"gen{gen}")
-        # minibatch first: a candidate that loses on the first cases
-        # never pays for the full-set evaluation.
-        mini = cases[:args.minibatch]
-        mini_base = evaluate.evaluate_brain(mini, gen_fn, BRAIN_DIR,
-                                            samples=samples)
+        # minibatch first: a candidate that loses on the stratified
+        # subset never pays for the full-set evaluation. The
+        # baseline side reuses the measured baseline outcomes.
+        mini = select_minibatch(cases, args.minibatch)
+        mini_base_rate = _baseline_subset_rate(
+            baseline_eval, {c["id"] for c in mini})
         mini_var = evaluate.evaluate_brain(mini, gen_fn, variant_dir,
                                            samples=samples)
-        print(f"gen {gen}: minibatch {mini_base['pass_rate']:.2f} -> "
-              f"{mini_var['pass_rate']:.2f} | {summary}")
-        if mini_var["pass_rate"] < mini_base["pass_rate"]:
+        targets = [op.get("targets_failure") for op in ops]
+        print(f"gen {gen}: minibatch {mini_base_rate:.2f} -> "
+              f"{mini_var['pass_rate']:.2f} | targets={targets} "
+              f"| {summary}")
+        if mini_var["pass_rate"] < mini_base_rate:
             record.update({
                 "pass_rate": mini_var["pass_rate"],
                 "decision": "rejected_on_minibatch",

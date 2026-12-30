@@ -42,8 +42,16 @@ REFLECT_SYSTEM = (
     '"new":"<new bullet text>",'
     '"source":"<rules.md|hooks.md|skeletons.md|post-patterns.md|'
     'examples.md> §<section number>",'
+    '"targets_failure":"<exact failure reason string from the '
+    'CURRENT EVAL failure_counts>",'
     '"rationale":"<why, tied to the evidence>"}]}. '
     "Constraints: at most 3 ops; each new bullet at most 30 words; "
+    "every op must declare targets_failure naming a failure reason "
+    "with count > 0 in the CURRENT EVAL evidence — that eval is "
+    "the measured objective. Deployment traces are historical "
+    "context only and may predate the current contracts; never "
+    "target a failure that appears only in the traces when the "
+    "current eval shows a different failure. "
     "a section may grow at most 30 words; never try to remove more "
     "than one existing bullet; prefer an ADD that restates an "
     "already-documented rule in a more operational way when the "
@@ -57,24 +65,77 @@ def build_reflection_prompt(baseline_text: str,
                             failed_cases: list[dict[str, Any]],
                             accepted_history: list[str] | None = None,
                             rejected_history: list[str] | None = None,
-                            notes: str = "") -> str:
-    """Assemble the reflector's user prompt from measured evidence."""
+                            notes: str = "",
+                            eval_summary: dict[str, Any] | None = None
+                            ) -> str:
+    """Assemble the reflector's user prompt from measured evidence.
+
+    The current eval is the objective the candidate is scored on,
+    so its failure counts lead the evidence and every op must
+    target one of them. Deployment traces are historical counts
+    collected from an older audit log; presented flat beside the
+    eval they dwarf it numerically (hundreds vs single digits)
+    and the reflector rationally attacks a failure the current
+    eval never produced — observed live 30 Dec 2026, when both
+    runs targeted number_not_in_snapshot from the traces while
+    the eval failures were too_short_words. Traces stay as
+    labelled context, never as the target.
+    """
+    summary = eval_summary or {}
     evidence = {
-        "eval_failures": failed_cases[:20],
-        "deployment_traces": failure_stats,
+        "current_eval": {
+            "total": summary.get("total"),
+            "passed": summary.get("passed"),
+            "failure_counts": summary.get("failure_counts", {}),
+            "failed_cases": failed_cases[:20],
+        },
+        "deployment_traces_historical": failure_stats,
         "accepted_before": (accepted_history or [])[-5:],
         "rejected_before": (rejected_history or [])[-5:],
     }
     return (
         "CURRENT DISTILLED BRAIN (the only file you may edit):\n"
         "```markdown\n" + baseline_text.strip() + "\n```\n\n"
-        "EVIDENCE (JSON; eval failures are from the fixed eval set, "
-        "deployment traces are counts from logs/post_audit.log):\n"
+        "EVIDENCE (JSON). current_eval is THIS run's measured "
+        "baseline on the fixed eval set and is the objective your "
+        "edit will be scored against. "
+        "deployment_traces_historical are older counts from "
+        "logs/post_audit.log, collected under earlier contracts; "
+        "use them as context only.\n"
         + json.dumps(evidence, ensure_ascii=False, indent=2)[:12000]
         + ("\n\nNOTES FROM THE OPERATOR:\n" + notes if notes else "")
-        + "\n\nPropose the smallest edit that attacks the top evidence. "
-          "Return only the JSON."
+        + "\n\nPropose the smallest edit that attacks a failure "
+          "with count > 0 in current_eval.failure_counts, and "
+          "declare it as each op's targets_failure using the "
+          "exact reason string. Return only the JSON."
     )
+
+
+def validate_targets(ops: list[dict[str, Any]],
+                     observed_counts: dict[str, Any]) -> list[str]:
+    """Reject ops aimed at a failure this run never observed.
+
+    Deterministic counterpart to the prompt instruction: the
+    reflector declares ``targets_failure`` per op and it must be
+    a reason with count > 0 in the current baseline eval. When
+    the baseline had no failures at all there is no observed
+    target to enforce (a judge-only improvement is still a
+    legitimate proposal), so nothing is rejected.
+    """
+    observed = {str(reason).split(":")[0]
+                for reason, count in (observed_counts or {}).items()
+                if isinstance(count, (int, float)) and count > 0}
+    if not observed:
+        return []
+    errors = []
+    for i, op in enumerate(ops):
+        target = str(op.get("targets_failure", "")).split(":")[0]
+        if target not in observed:
+            errors.append(
+                f"op {i}: targets_failure {target!r} was not "
+                f"observed in the current eval "
+                f"(observed: {sorted(observed)})")
+    return errors
 
 
 def parse_ops(reply: Optional[str]) -> tuple[list[dict[str, Any]], str]:
@@ -117,6 +178,7 @@ def stub_reflect(baseline_text: str, failure_stats: dict[str, Any],
                 "entirely rather than invent one. "
                 + STUB_MARKER),
         "source": "rules.md §2",
+        "targets_failure": "number_not_in_snapshot",
         "rationale": ("Top deployment failure is number_not_in_snapshot; "
                       "restating the existing number rule as an "
                       "operational choice (cite exactly or omit)."),
