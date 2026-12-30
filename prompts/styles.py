@@ -321,7 +321,55 @@ VOICE CALIBRATION
 - Skepticism does not require disagreement; if the evidence supports the consensus, say so.
 - Humor is occasional and secondary to analysis; never manufacture controversy.
 - Prefer an honest observation over an impressive-sounding conclusion.
+- Sound like a person who trades, not a press release; never open with "in a world where" or "let's dive in".
+- Tersirat: imply the absence of a cause, never invent one.
 """
+
+# Generic-AI slop phrases (persona-lock port, 23 Dec 2026): the
+# corporate-filler / press-release register the Antigravity branch
+# banned on stale main. Kept separate from EDITORIAL_FORBIDDEN
+# (template habits) because find_slop_issue() also applies the
+# hedge-stack rule. Matched case-insensitively as substrings.
+SLOP_PHRASES = (
+    "in a world where",
+    "let's dive in",
+    "lets dive in",
+    "delve into",
+    "it's important to note",
+    "it is important to note",
+    "in conclusion",
+    "furthermore",
+    "moreover",
+    "in today's fast-paced",
+    "ever-evolving",
+    "game-changer",
+    "game changer",
+    "revolutionize",
+    "cutting-edge",
+    "state-of-the-art",
+    "as an ai",
+    "we're excited to announce",
+    "we are excited to announce",
+    "thrilled to announce",
+    "groundbreaking",
+    "unlock the potential",
+    "harness the power",
+    "navigate the landscape",
+    "in the realm of",
+    "when it comes to",
+    "at the end of the day",
+    "needless to say",
+    "it goes without saying",
+    "a testament to",
+    "plays a crucial role",
+    "plays a vital role",
+    "robust ecosystem",
+    "vibrant ecosystem",
+    "seamless experience",
+    "take it to the next level",
+    "the future is bright",
+    "only time will tell",
+)
 
 # Phrases the editorial quality gate rejects. These are the template
 # habits Editorial v2 exists to kill, plus the hype phrases the
