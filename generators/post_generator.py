@@ -1453,8 +1453,13 @@ def _validate_candidate(parsed, pack, symbol, category,
         # The text gate validates the LABELLED form; the published
         # body (assembled on success) has no labels.
         body_candidate = _assemble_labelled_body(parsed)
-    valid, result = validate_longform(
-        title_candidate, body_candidate, symbol=symbol)
+    try:
+        valid, result = validate_longform(
+            title_candidate, body_candidate, symbol=symbol)
+    except Exception:
+        # A text gate that raises cannot validate: fail closed
+        # (audit A5), never publish as if it passed.
+        valid, result = False, "gate_exception:6b"
     if not valid and result == "Empty content" and not body_candidate:
         # §2.2: body_candidate is "" only when the section-key guard
         # above failed — the reply was not empty, a section key is
@@ -1484,7 +1489,12 @@ def _validate_candidate(parsed, pack, symbol, category,
     # existing multi-field machinery. Checked on the same
     # cashtag-stripped candidate the text gate saw.
     if REBUILD_SCORING:
-        worn = worn_title_match(title_candidate)
+        try:
+            worn = worn_title_match(title_candidate)
+        except Exception:
+            failures.insert(0, ("gate_exception:worn_title",
+                                "6b", "title"))
+            worn = None
         if worn and all(not f[0].startswith("worn_title:")
                         for f in failures):
             failures.insert(0, (f"worn_title:{worn}", "6b", "title"))
@@ -1508,9 +1518,12 @@ def _validate_candidate(parsed, pack, symbol, category,
     lead_ok = True
     lead_stored = None
     if lead_is_unique is not None:
-        lead_ok, lead_stored = lead_is_unique(
-            title_candidate,
-            _first_sentence(str(parsed.get("opening") or "")))
+        try:
+            lead_ok, lead_stored = lead_is_unique(
+                title_candidate,
+                _first_sentence(str(parsed.get("opening") or "")))
+        except Exception:
+            return None, [("gate_exception:lead", "1", None)], None
     else:
         audit_logger.warning(
             f"LEAD_GATE_UNAVAILABLE|{symbol}|{category}")

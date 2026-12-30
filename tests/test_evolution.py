@@ -1189,8 +1189,8 @@ def test_parity_all_flag_combinations_import_clean():
     # true, and seeded vars never leak into the environment.
     import itertools
     flags = ("REBUILD_ANGLES", "REBUILD_SCORING", "REBUILD_SIMILARITY")
-    parse = lambda v: v.strip().lower() not in (
-        "false", "0", "no", "off", "")
+    # Fail-closed parsing: only explicit true values are on.
+    parse = lambda v: v.strip().lower() in ("true", "1", "yes", "on")
     for combo in itertools.product([None, "true", "false", "garbage"],
                                    repeat=3):
         env = {f: v for f, v in zip(flags, combo) if v is not None}
@@ -1238,12 +1238,12 @@ def test_parity_dotenv_rollback_honoured_both_import_orders():
                             dotenv_text=dotenv)
         assert got["config"] == [True, False, False], pre
         assert got["env"] == ["true", None, None], pre
-    # .env garbage parses like config._rebuild_flag (true),
-    # .env true with no env stays true.
+    # .env garbage parses fail-closed like config (off);
+    # .env true with no env stays true; unset defaults true.
     got = _parity_probe(
         {}, dotenv_text="REBUILD_ANGLES=garbage\n"
                         "REBUILD_SCORING=true\n")
-    assert got["config"] == [True, True, True]
+    assert got["config"] == [False, True, True]
 
 
 def test_applied_proposal_bullet_accounted_in_brain(baseline_text):

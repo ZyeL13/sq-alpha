@@ -1344,6 +1344,7 @@ def collect_article_failures(article, snapshot_dict, research_pack):
         try:
             reason = fn()
         except Exception:
+            failures.append((f"gate_exception:{gate}", gate, None))
             continue
         if reason:
             failures.append(

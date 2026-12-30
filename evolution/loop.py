@@ -94,8 +94,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _parse_flag(value: str) -> bool:
-    return value.strip().lower() not in (
-        "false", "0", "no", "off", "")
+    # Mirrors config._env_bool fail-closed parsing: only an
+    # explicit true value is on; garbage is off, never on.
+    return value.strip().lower() in ("true", "1", "yes", "on")
 
 
 def _dotenv_flag_values() -> dict[str, str]:

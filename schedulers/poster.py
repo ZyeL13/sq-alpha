@@ -25,6 +25,26 @@ if not audit_logger.handlers:
 _shutdown_done = False
 
 
+class DailyLimitReached(Exception):
+    """Daily Square limit hit. Raised instead of sys.exit: in the
+    poster thread sys.exit killed only that thread while the
+    generator kept spending (audit whole-branch A8). The poster
+    worker catches this and sleeps to the 07:00 WIB reset via the
+    shared check_and_sleep, which also parks the processor."""
+
+
+def _redact(text) -> str:
+    """Strip credentials from anything headed to a log/print:
+    the Telegram bot token rides in the request URL, so a raw
+    requests exception leaks it (audit whole-branch A7)."""
+    out = str(text)
+    for secret in (TELEGRAM_BOT_TOKEN, BINANCE_SQUARE_KEY):
+        if secret:
+            out = out.replace(str(secret), "<redacted>")
+    out = re.sub(r"bot[^/\s]+/", "bot<redacted>/", out)
+    return out
+
+
 class ArticleTooLongError(Exception):
     """A long-form body over ARTICLE_MAX_CHARS: a publish refusal,
     never a silent cut (spec §6.6c). `length` is the stripped body
@@ -79,9 +99,9 @@ def shutdown_if_limit_reached():
     if not can_post():
         _shutdown_done = True
         print(f"\n  🛑 DAILY LIMIT REACHED: {get_today_posts()}/{DAILY_POST_LIMIT} posts to Square")
-        print("  📅 Reset at midnight")
-        print("  💤 Shutting down pipeline...\n")
-        sys.exit(0)
+        print("  📅 Reset at 07:00 WIB")
+        raise DailyLimitReached(
+            f"{get_today_posts()}/{DAILY_POST_LIMIT}")
 
 
 def post_to_telegram(text, category):
@@ -111,7 +131,7 @@ def post_to_telegram(text, category):
         else:
             print(f"  ⚠️ Telegram: HTTP {r.status_code}")
     except Exception as e:
-        print(f"  ⚠️ Telegram: {e}")
+        print(f"  ⚠️ Telegram: {_redact(e)}")
 
     return False
 
@@ -225,7 +245,7 @@ def post_to_square(content, format="short", title=None, image_paths=None, symbol
             return False
 
     except Exception as e:
-        print(f"  ❌ Square exception: {e}")
+        print(f"  ❌ Square exception: {_redact(e)}")
         return False
 
 
@@ -299,7 +319,7 @@ def post_to_targets(content, category, symbol=None, hook=None, angle=None, sessi
                         format=format,
                     )
                 except Exception as e:
-                    print(f"  ⚠️ Failed to log post: {e}")
+                    print(f"  ⚠️ Failed to log post: {_redact(e)}")
 
             return True
         else:

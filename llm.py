@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 import requests
 import logging
 from collections import defaultdict
-from config import LLM_PROVIDERS, CATEGORY_PREFERRED, COARENA_SQALPHA_DAILY_CALLS
+from config import (CACHE_DIR, LLM_PROVIDERS, CATEGORY_PREFERRED,
+                    COARENA_SQALPHA_DAILY_CALLS)
+from storage.atomic_json import atomic_write_json, valid_count
 from storage.cache import set as cache_set
 
 try:
@@ -31,10 +33,12 @@ _COARENA_ALLOWANCE_RESET_UTC: float = 0.0
 # so COARENA_ALLOWANCE_EXHAUSTED / COARENA_CALL_BUDGET each log once
 # per UTC day (kinds: "allowance", "call_budget").
 _COARENA_EXHAUSTION_LOGGED: dict = {}
-# In-process Coarena call counter for the daily call-count cap (spec
-# §5.4): reset when the UTC date changes.
+# Coarena call counter for the daily call-count cap (spec §5.4):
+# counts HTTP attempts (retries included), persisted to cache/ so a
+# restart cannot reset the day's spend (audit whole-branch A4).
 _COARENA_CALL_COUNT: int = 0
 _COARENA_CALL_COUNT_DATE: str | None = None
+_COARENA_BUDGET_FILE = f"{CACHE_DIR}/coarena_call_budget.json"
 
 # Track request timestamps per provider
 _request_history = defaultdict(list)
@@ -79,6 +83,53 @@ def _next_utc_midnight_epoch() -> float:
     return midnight.timestamp() + 86400
 
 
+def _persist_coarena_state() -> None:
+    try:
+        atomic_write_json(_COARENA_BUDGET_FILE, {
+            "date": _COARENA_CALL_COUNT_DATE,
+            "count": _COARENA_CALL_COUNT,
+            "allowance_reset_utc": _COARENA_ALLOWANCE_RESET_UTC,
+        })
+    except Exception as e:
+        print(f"  ⚠️ COARENA_BUDGET_PERSIST_FAILED|{type(e).__name__}")
+
+
+def _load_coarena_state(today: str) -> None:
+    """Restore today's persisted count/marker. Corrupt state fails
+    closed: count reads as the full cap, so the next attempt is
+    blocked instead of the budget silently resetting."""
+    global _COARENA_CALL_COUNT, _COARENA_ALLOWANCE_RESET_UTC
+    import json
+    import os
+    if not os.path.exists(_COARENA_BUDGET_FILE):
+        _COARENA_CALL_COUNT = 0
+        return
+    try:
+        with open(_COARENA_BUDGET_FILE) as f:
+            data = json.load(f)
+    except Exception:
+        data = None
+    if not isinstance(data, dict):
+        print("  ⚠️ COUNTER_CORRUPT|coarena budget unreadable, "
+              "failing closed at cap")
+        _COARENA_CALL_COUNT = COARENA_SQALPHA_DAILY_CALLS
+        return
+    if data.get("date") == today:
+        count = data.get("count", 0)
+        if valid_count(count):
+            _COARENA_CALL_COUNT = count
+        else:
+            print(f"  ⚠️ COUNTER_CORRUPT|coarena count={count!r}, "
+                  "failing closed at cap")
+            _COARENA_CALL_COUNT = COARENA_SQALPHA_DAILY_CALLS
+    else:
+        _COARENA_CALL_COUNT = 0
+    reset = data.get("allowance_reset_utc")
+    if isinstance(reset, (int, float)) and reset == reset:
+        _COARENA_ALLOWANCE_RESET_UTC = max(
+            _COARENA_ALLOWANCE_RESET_UTC, float(reset))
+
+
 def _coarena_allowance_exhausted() -> bool:
     """True while the Luna allowance-exhaustion marker is active."""
     return time.time() < _COARENA_ALLOWANCE_RESET_UTC
@@ -92,6 +143,7 @@ def _set_coarena_allowance_exhausted(kind: str, log_line: str) -> None:
     """
     global _COARENA_ALLOWANCE_RESET_UTC
     _COARENA_ALLOWANCE_RESET_UTC = _next_utc_midnight_epoch()
+    _persist_coarena_state()
     today = _utc_today()
     if _COARENA_EXHAUSTION_LOGGED.get(kind) != today:
         _COARENA_EXHAUSTION_LOGGED[kind] = today
@@ -101,17 +153,17 @@ def _set_coarena_allowance_exhausted(kind: str, log_line: str) -> None:
 def _check_coarena_call_budget() -> str | None:
     """Enforce the daily Luna call-count cap (spec §5.4).
 
-    Increments the in-process counter for this invocation (callers
-    check the marker first, so a blocked call never increments).
-    Returns an error string when the cap is reached — the caller
-    returns it without sending — else None.
+    Called once per HTTP attempt (retries count, audit A4) right
+    before sending. Returns an error string when the cap is
+    reached — the caller returns it without sending — else None.
     """
     global _COARENA_CALL_COUNT, _COARENA_CALL_COUNT_DATE
     today = _utc_today()
     if _COARENA_CALL_COUNT_DATE != today:
         _COARENA_CALL_COUNT_DATE = today
-        _COARENA_CALL_COUNT = 0
+        _load_coarena_state(today)
     _COARENA_CALL_COUNT += 1
+    _persist_coarena_state()
     if _COARENA_CALL_COUNT > COARENA_SQALPHA_DAILY_CALLS:
         _set_coarena_allowance_exhausted(
             "call_budget",
@@ -304,10 +356,6 @@ def _call_provider(provider: str, user_prompt: str, system_prompt: str,
         if _coarena_allowance_exhausted():
             return None, ("Coarena allowance exhausted for coarena_luna "
                           "(HTTP 402 / daily budget, resets 00:00 UTC)")
-        budget_error = _check_coarena_call_budget()
-        if budget_error is not None:
-            return None, budget_error
-
     # Check rate limit
     if not _can_send(provider, allow_disabled=allow_disabled):
         if cfg.get("enabled", True):
@@ -342,6 +390,10 @@ def _call_provider(provider: str, user_prompt: str, system_prompt: str,
             # per-minute throttle too. Previously only successes were
             # recorded, so the throttle never engaged while every
             # attempt failed and Groq 429'd us server-side.
+            if provider == "coarena_luna":
+                budget_error = _check_coarena_call_budget()
+                if budget_error is not None:
+                    return None, budget_error
             _record_request(provider)
             response = requests.post(
                 cfg["api_url"],
