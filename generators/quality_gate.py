@@ -264,17 +264,23 @@ def find_slop_issue(content: str) -> str | None:
     press-release openers, "as an AI", and hedge-stacks.
 
     Returns a short reason string, or None when clean. Wired into
-    validate_post and validate_longform; the retry loop upstream
-    already re-rolls on any validation failure, so no separate
-    slop-retry path is needed in this tree.
+    every production validator — validate_shortpost and
+    validate_note (the generation paths, whose retry loops
+    re-roll on any validation failure) as well as validate_post
+    and validate_longform (the pool/article backstop) — so no
+    draft reaches the pool carrying slop, whatever the pool
+    size. Phrase matching is word-boundary based: a substring
+    match false-positived on "as an airdrop" via "as an ai"
+    (audit round 6, B1). Curly apostrophes are normalised so
+    "let’s dive in" cannot slip past the straight-quote phrase.
     """
     if not content:
         return None
-    lowered = content.lower()
+    lowered = content.lower().replace("\u2019", "'")
     for phrase in SLOP_PHRASES:
-        if phrase in lowered:
+        if re.search(rf"\b{re.escape(phrase)}\b", lowered):
             return f"slop phrase: {phrase}"
-    first = _first_sentence(content).lower()
+    first = _first_sentence(content).lower().replace("\u2019", "'")
     for opener in _SLOP_OPENERS:
         if first.startswith(opener):
             return f"slop opener: {opener}"

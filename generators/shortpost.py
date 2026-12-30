@@ -122,6 +122,7 @@ from generators.content_brain import shortpost_brain_block as \
     _shortpost_brain_block
 from generators.notes import insert_ticker
 from generators.quality_gate import (
+    find_slop_issue,
     has_editorial_violation,
     is_reasoning_leak,
     is_similar_to_recent,
@@ -1002,6 +1003,13 @@ def validate_shortpost(post, symbol, token=None, snapshot=None,
     violation = has_editorial_violation(text)
     if violation:
         return False, f"editorial_violation:{violation}"
+    # Anti-slop gate (persona-lock, wired audit round 6 B1):
+    # this validator is the generation path, so a slop draft
+    # re-rolls in the retry loop instead of reaching the pool,
+    # where validate_post could only hard-reject it.
+    slop = find_slop_issue(text)
+    if slop:
+        return False, f"slop_violation:{slop}"
     # Polish gates (8 Dec 2026), last: a draft must be clean on
     # content first — an invented number or a banned phrase is
     # the more serious failure and its hint fires first. The em
@@ -1088,6 +1096,10 @@ def _retry_hint(failure_note: str, angle=None) -> str:
         return (f"That image family ({family}) was used in a "
                 "recent note. Rewrite with a different image, "
                 "from another family, and keep the same fact.")
+    if failure_note.startswith("slop_violation"):
+        return ("That phrasing reads as generic AI filler. Rewrite "
+                "in plain, specific words drawn from this token's "
+                "own data; keep the fact and the image.")
     if failure_note.startswith("anchor_banned"):
         cls = failure_note.split(":", 1)[1]
         return (f"The phrase family '{cls}' is worn out in "

@@ -43,6 +43,7 @@ import re
 import llm
 from config import CACHE_DIR, SHORTFORM_LONG_FORMAT_MAX_TOKENS
 from generators.quality_gate import (
+    find_slop_issue,
     has_editorial_violation,
     is_reasoning_leak,
     is_similar_to_recent,
@@ -542,6 +543,12 @@ def validate_note(text, symbol, image):
     violation = has_editorial_violation(text)
     if violation:
         return False, f"editorial_violation:{violation}"
+    # Anti-slop gate (persona-lock, wired audit round 6 B1):
+    # same gate as validate_shortpost, so the Notes retry loop
+    # re-rolls slop instead of the pool hard-rejecting it.
+    slop = find_slop_issue(text)
+    if slop:
+        return False, f"slop_violation:{slop}"
     return True, text
 
 

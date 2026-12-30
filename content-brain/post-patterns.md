@@ -100,6 +100,13 @@ consistent in both reports.
 **Rule of thumb:** a family above ~25% of a batch is a convergence, not a
 coincidence. Re-count after any prompt or floor change.
 
+**Generic market imagery (30 Dec 2026, evolution proposal
+20261230-053652):** do not use generic market imagery such as "the
+tide"; any image must be specifically derived from this token's data
+relation. The eval baseline's only failure was
+`editorial_violation:the tide` — a stock image carrying no token
+relation is template habit, not observation.
+
 ## 5. Number habits
 
 **Raw-float ratios (16-digit volume ratios copied verbatim) — failure

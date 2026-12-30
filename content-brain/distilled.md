@@ -40,6 +40,8 @@ Sources: `hooks.md` §6–§7, `post-patterns.md` §4–§5, `examples.md` §1, 
   "heavier turnover than usual", or the ratio alone. Never
   "seven-day"/"7-day".
 
+- Do not use generic market imagery such as “the tide”; any image must be specifically derived from this token’s data relation.
+
 ## article
 
 Sources: `examples.md` §4–§5, `rules.md` §4 (D1, D4), §7,

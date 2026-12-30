@@ -38,6 +38,7 @@ import secrets
 import shutil
 import stat
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -48,24 +49,49 @@ from typing import Any, Callable, Optional
 # e.g. the minimalist case prompt promises an 18-word floor
 # (build_shortpost_prompt) while validate_shortpost enforced 25
 # with REBUILD_ANGLES off, manufacturing too_short_words
-# failures production would not produce. setdefault keeps an
-# explicit operator env authoritative. The vars are removed
-# again right after the imports below: config has captured the
-# values by then, and leaving them in os.environ would leak
-# into unrelated subprocesses (it broke test_dry_run_pool,
-# which inherits the test process env).
-_PARITY_FLAGS_SET = [
-    flag for flag in ("REBUILD_ANGLES", "REBUILD_SCORING",
-                      "REBUILD_SIMILARITY")
-    if flag not in os.environ]
-for _flag in _PARITY_FLAGS_SET:
-    os.environ[_flag] = "true"
+# failures production would not produce.
+#
+# Mechanism (audit round 6, A-H1 + A2): the expected value of
+# each flag is decided ONCE here — an explicit operator env
+# value is authoritative (parsed exactly like
+# config._rebuild_flag), an unset flag defaults to production
+# (true). Unset flags are seeded into os.environ only for the
+# imports below, then removed again so they cannot leak into
+# unrelated subprocesses (that broke test_dry_run_pool, which
+# inherits the test process env). Seeding alone is import-order
+# dependent: if config (or a generator module that copied the
+# flag by value) was imported before this module, it captured
+# the pre-seed values and parity silently never applied. So
+# _parity_context (below) reconciles every loaded first-party
+# module to the expected value for the duration of each harness
+# command and restores afterwards. The measured validator
+# therefore does not depend on which module the operator (or
+# the test suite) imported first, every flag-set combination
+# imports cleanly, and parity never leaks into unrelated code
+# sharing the process.
+_PARITY_FLAGS = ("REBUILD_ANGLES", "REBUILD_SCORING",
+                 "REBUILD_SIMILARITY")
+
+
+def _expected_flag(name: str) -> bool:
+    if name not in os.environ:
+        return True
+    return os.environ[name].strip().lower() not in (
+        "false", "0", "no", "off", "")
+
+
+_PARITY_EXPECTED = {name: _expected_flag(name)
+                    for name in _PARITY_FLAGS}
+_PARITY_SEEDED = [name for name in _PARITY_FLAGS
+                  if name not in os.environ]
+for _name in _PARITY_SEEDED:
+    os.environ[_name] = "true"
 
 from evolution import constitution, evalset, evaluate, gates, judge, mutate, traces
 
-for _flag in _PARITY_FLAGS_SET:
-    os.environ.pop(_flag, None)
-del _PARITY_FLAGS_SET, _flag
+for _name in _PARITY_SEEDED:
+    os.environ.pop(_name, None)
+del _PARITY_SEEDED
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BRAIN_DIR = REPO_ROOT / "content-brain"
@@ -950,6 +976,44 @@ def cmd_apply(args: argparse.Namespace) -> int:
     return 0
 
 
+@contextmanager
+def _parity_context():
+    """Reconcile REBUILD_* flags to production parity for the
+    duration of one harness command, then restore.
+
+    Import-time seeding (above) only helps when this module is
+    imported before config; a config-first import captured the
+    pre-seed values in every module that copied a flag by value,
+    and parity silently never applied (audit round 6, A2).
+    Patching permanently at import would instead flip the flags
+    for unrelated code sharing the process (the test suite's
+    legacy-path tests). So parity is a property of harness
+    execution: every loaded first-party module carrying a
+    REBUILD_* attribute is set to the expected value for the
+    command, modules imported during the command read the
+    reconciled config, and originals are restored on exit.
+    """
+    prefixes = ("generators.", "processors.", "schedulers.",
+                "evolution.")
+    saved: list[tuple[Any, str, bool]] = []
+    for module in list(sys.modules.values()):
+        if module is None:
+            continue
+        mod_name = getattr(module, "__name__", "") or ""
+        if mod_name != "config" and not mod_name.startswith(prefixes):
+            continue
+        for name, expected in _PARITY_EXPECTED.items():
+            current = getattr(module, name, None)
+            if isinstance(current, bool) and current != expected:
+                saved.append((module, name, current))
+                setattr(module, name, expected)
+    try:
+        yield
+    finally:
+        for module, name, original in saved:
+            setattr(module, name, original)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="evolution.loop",
                                 description=(__doc__ or "").splitlines()[0])
@@ -982,7 +1046,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("loop", help="GEPA-lite loop over N generations")
     sp.add_argument("--generations", type=int, default=1)
-    sp.add_argument("--minibatch", type=int, default=3)
+    sp.add_argument("--minibatch", type=int, default=6,
+                    help="stratified by angle; default 6 sees every "
+                         "angle contract (None + 5 angles)")
     sp.add_argument("--stub", action="store_true")
     sp.add_argument("--notes", default="")
     sp.add_argument("--samples", type=int, default=1,
@@ -1011,7 +1077,8 @@ def cmd_verify(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return args.func(args)
+    with _parity_context():
+        return args.func(args)
 
 
 if __name__ == "__main__":

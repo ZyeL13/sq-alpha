@@ -1131,3 +1131,91 @@ def test_baseline_subset_rate_reuses_measured_outcomes():
     ]}
     assert loop._baseline_subset_rate(baseline, {"A", "B"}) == 0.5
     assert loop._baseline_subset_rate(baseline, {"Z"}) == 0.0
+
+
+# ------------------------------------------------ audit round 6 fixes
+def _parity_probe(env_extra, pre_import=""):
+    """Fresh interpreter: import evolution.loop under a flag env
+    and report the effective flags + env leak, as JSON."""
+    import subprocess
+    import sys
+    code = (
+        pre_import
+        + "import json, os\n"
+        + "from evolution import loop\n"
+        + "import config, generators.shortpost as sp\n"
+        + "flags = ('REBUILD_ANGLES', 'REBUILD_SCORING',\n"
+        + "         'REBUILD_SIMILARITY')\n"
+        + "with loop._parity_context():\n"
+        + "    inside = {'config': [getattr(config, f) for f in flags],\n"
+        + "              'shortpost': [getattr(sp, f) for f in flags]}\n"
+        + "print(json.dumps({**inside,\n"
+        + "  'env': [os.environ.get(k) for k in flags],\n"
+        + "  'restored': [getattr(config, f) for f in flags]}))\n")
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("REBUILD_")}
+    env.update(env_extra)
+    out = subprocess.run([sys.executable, "-c", code], env=env,
+                         capture_output=True, text=True, timeout=120,
+                         cwd=str(loop.REPO_ROOT))
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_parity_all_flag_combinations_import_clean():
+    # A-H1 acceptance: all 2^3 set/unset combinations x
+    # {true,false,garbage} import and run; explicit operator
+    # values stay authoritative, unset defaults to production
+    # true, and seeded vars never leak into the environment.
+    import itertools
+    flags = ("REBUILD_ANGLES", "REBUILD_SCORING", "REBUILD_SIMILARITY")
+    parse = lambda v: v.strip().lower() not in (
+        "false", "0", "no", "off", "")
+    for combo in itertools.product([None, "true", "false", "garbage"],
+                                   repeat=3):
+        env = {f: v for f, v in zip(flags, combo) if v is not None}
+        got = _parity_probe(env)
+        expected = [parse(v) if v is not None else True
+                    for v in combo]
+        assert got["config"] == expected, combo
+        assert got["shortpost"] == expected, combo
+        assert got["env"] == [env.get(f) for f in flags], combo
+
+
+def test_parity_config_first_import_order():
+    # A2: config/shortpost imported BEFORE evolution.loop with no
+    # flags in env must still measure the production validator
+    # (flags reconciled to true), never silently stricter.
+    got = _parity_probe(
+        {}, pre_import="import config, generators.shortpost\n")
+    assert got["config"] == [True, True, True]
+    assert got["shortpost"] == [True, True, True]
+    assert got["env"] == [None, None, None]
+    # Parity is scoped to harness execution: the config-first
+    # capture is restored afterwards, never leaked.
+    assert got["restored"] == [False, False, False]
+
+
+def test_minibatch_default_sees_every_angle(cases):
+    # A3: the CLI default must cover None + all five angles.
+    args = loop.build_parser().parse_args(["loop"])
+    mini = loop.select_minibatch(cases, args.minibatch)
+    assert {c["angle"] for c in mini} == {
+        None, "skeptic", "observer", "contrarian", "minimalist",
+        "structuralist"}
+
+
+def test_stub_reflect_targets_observed_failure(baseline_text):
+    # A4: stub target follows the observed failure, and passes
+    # validate_targets against a too_short-only eval.
+    failed = [{"case_id": "X", "reason": "too_short_words:20"},
+              {"case_id": "Y", "reason": "too_short_words:19"}]
+    ops, _ = mutate.parse_ops(
+        mutate.stub_reflect(baseline_text, {}, failed))
+    assert ops[0]["targets_failure"] == "too_short_words"
+    assert mutate.validate_targets(
+        ops, {"too_short_words": 2}) == []
+    clean_ops, _ = mutate.parse_ops(
+        mutate.stub_reflect(baseline_text, {}, []))
+    assert clean_ops[0]["targets_failure"] == \
+        "number_not_in_snapshot"

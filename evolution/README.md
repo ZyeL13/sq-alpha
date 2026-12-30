@@ -55,7 +55,8 @@ The stub never touches the network.
    packed together with invisible joiner characters count at
    their true number against both caps. A failing candidate is discarded
    before any eval spend.
-4. **Evaluate** — minibatch (first 3 cases) first; a candidate that
+4. **Evaluate** — minibatch (default 6 cases, stratified so every angle
+   contract is seen) first; a candidate that
    loses there is dropped. Then the full set, then the blind pairwise
    judge (`evolution/judge.py`). Ranking: pass rate → judge wins →
    opening diversity. A tie keeps the baseline. If the pass rate goes
