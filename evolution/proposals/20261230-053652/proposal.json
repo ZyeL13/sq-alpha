@@ -1,0 +1,323 @@
+{
+  "id": "20261230-053652",
+  "created_at": "2026-12-30T05:36:52.502989+00:00",
+  "mode": "live",
+  "summary": "Add an operational guard against generic market imagery implicated by the current failure.",
+  "ops": [
+    {
+      "section": "shortpost",
+      "action": "add_bullet",
+      "new": "Do not use generic market imagery such as “the tide”; any image must be specifically derived from this token’s data relation.",
+      "source": "post-patterns.md §4–§5",
+      "targets_failure": "editorial_violation",
+      "rationale": "The current eval’s only failure is “editorial_violation:the tide”; this makes the existing data-derived-image rule explicit for that generic image."
+    }
+  ],
+  "gates": {
+    "ok": true,
+    "errors": [],
+    "baseline_words": {
+      "shortpost": 189,
+      "article": 215
+    },
+    "candidate_words": {
+      "shortpost": 210,
+      "article": 215
+    },
+    "retention": {
+      "shortpost": 1.0,
+      "article": 1.0
+    }
+  },
+  "eval": {
+    "baseline": {
+      "total": 12,
+      "passed": 11,
+      "pass_rate": 0.9167,
+      "failure_reasons": {
+        "editorial_violation": 1
+      },
+      "mean_chars": 158.8,
+      "mean_words": 26.8,
+      "unique_openings": 11,
+      "opening_reuse": 0,
+      "cases": [
+        {
+          "case_id": "HYPE-HOT",
+          "ok": true,
+          "reason": "",
+          "chars": 170,
+          "words": 28,
+          "opening_key": "the native token of",
+          "text": "$HYPE: The native token of an onchain perpetuals exchange rose 0.5% on 1.26x usual turnover, yet sat near the session's low, like a letter held back from its destination."
+        },
+        {
+          "case_id": "PYTH-GAINERS",
+          "ok": true,
+          "reason": "",
+          "chars": 163,
+          "words": 28,
+          "opening_key": "a price feed oracle",
+          "text": "$PYTH: A price-feed oracle token is pressed near its session high after a 6.5% rise. Nothing yet shows price beyond its range. The threshold has no mark beyond it."
+        },
+        {
+          "case_id": "XYZ-GAINERS",
+          "ok": true,
+          "reason": "",
+          "chars": 166,
+          "words": 27,
+          "opening_key": "the crypto token rose",
+          "text": "$XYZ: The crypto token rose on ordinary turnover, yet sat midway through a broad session’s range, like a traveler who has moved forward without reaching the far bank."
+        },
+        {
+          "case_id": "KITE-GAINERS",
+          "ok": true,
+          "reason": "",
+          "chars": 155,
+          "words": 28,
+          "opening_key": "a rising crypto token",
+          "text": "$KITE: A rising crypto token has carried a 4.2 gain only to just above the day’s midpoint, like a debt paid down but not cleared. The account remains open."
+        },
+        {
+          "case_id": "NOVA-GAINERS",
+          "ok": true,
+          "reason": "",
+          "chars": 179,
+          "words": 31,
+          "opening_key": "a mainnet launches its",
+          "text": "$NOVA: A mainnet launches, its native token up 6.0% yet still short of the day’s high, like a train that has left the platform and waits between stops. The timetable remains open."
+        },
+        {
+          "case_id": "ORBIT-HOT",
+          "ok": true,
+          "reason": "",
+          "chars": 143,
+          "words": 24,
+          "opening_key": "at 0 85 the",
+          "text": "$ORBIT: At 0.85, the token’s slight daily rise rests midway through its session range, like a tide held between two marks on an ordinary shore."
+        },
+        {
+          "case_id": "MEME-GAINERS",
+          "ok": true,
+          "reason": "",
+          "chars": 154,
+          "words": 26,
+          "opening_key": "a meme coin s",
+          "text": "$MEME: A meme coin’s strong daily gain leaves it midway through its session range, like a parcel paused halfway up the stairs, landing still out of sight."
+        },
+        {
+          "case_id": "VELA-LOSERS",
+          "ok": true,
+          "reason": "",
+          "chars": 167,
+          "words": 29,
+          "opening_key": "this crypto token sits",
+          "text": "$VELA: This crypto token sits near its session floor, down -8.4%. No sign of a return toward the upper reach appears yet. The higher threshold remains on the far side."
+        },
+        {
+          "case_id": "TIDE-HOT",
+          "ok": true,
+          "reason": "",
+          "chars": 169,
+          "words": 30,
+          "opening_key": "the hot crypto token",
+          "text": "$TIDE: The hot crypto token is up 1.2% yet stays below the middle of its daily range, like a kettle warming without reaching its whistle. The lid keeps its small tremor."
+        },
+        {
+          "case_id": "BRISK-GAINERS",
+          "ok": false,
+          "reason": "editorial_violation:the tide",
+          "chars": 152,
+          "words": 25,
+          "opening_key": "a climbing crypto coin",
+          "text": "$BRISK: A climbing crypto coin gains 9.1% on trading below its weekly average. The tide leaves a higher mark along the inlet, with fewer boats crossing."
+        },
+        {
+          "case_id": "STILL-HOT",
+          "ok": true,
+          "reason": "",
+          "chars": 133,
+          "words": 20,
+          "opening_key": "the distributed hosting token",
+          "text": "$STILL: The distributed hosting token edges higher as Bitcoin slips, a moored ferry holding position through a slight change of tide."
+        },
+        {
+          "case_id": "FRAME-LOSERS",
+          "ok": true,
+          "reason": "",
+          "chars": 154,
+          "words": 26,
+          "opening_key": "turnover runs 1 37x",
+          "text": "$FRAME: Turnover runs 1.37x its usual pace while the price sits near the bottom of a compact daily span, like a queue lengthening beside a narrow counter."
+        }
+      ]
+    },
+    "variant": {
+      "total": 12,
+      "passed": 12,
+      "pass_rate": 1.0,
+      "failure_reasons": {},
+      "mean_chars": 150.4,
+      "mean_words": 25.5,
+      "unique_openings": 12,
+      "opening_reuse": 0,
+      "cases": [
+        {
+          "case_id": "HYPE-HOT",
+          "ok": true,
+          "reason": "",
+          "chars": 174,
+          "words": 29,
+          "opening_key": "the native token of",
+          "text": "$HYPE: The native token of an on-chain perpetuals exchange is up 0.5% but remains near the session low on 1.26x usual turnover, like a watch kept through an uneventful shift."
+        },
+        {
+          "case_id": "PYTH-GAINERS",
+          "ok": true,
+          "reason": "",
+          "chars": 156,
+          "words": 25,
+          "opening_key": "the live price feed",
+          "text": "$PYTH: The live-price-feed token has risen close to its session high. No sign yet of acceptance beyond that edge. The threshold waits for a second footstep."
+        },
+        {
+          "case_id": "XYZ-GAINERS",
+          "ok": true,
+          "reason": "",
+          "chars": 154,
+          "words": 25,
+          "opening_key": "the gaining coin adds",
+          "text": "$XYZ: The gaining coin adds 5% on usual turnover, like an inherited name carried farther through a family without more members needing to repeat it aloud."
+        },
+        {
+          "case_id": "KITE-GAINERS",
+          "ok": true,
+          "reason": "",
+          "chars": 152,
+          "words": 28,
+          "opening_key": "a crypto asset rises",
+          "text": "$KITE: A crypto asset rises 4.2% in a day, still midway through its session’s range, like a traveler paused on a pass. The far side remains out of view."
+        },
+        {
+          "case_id": "NOVA-GAINERS",
+          "ok": true,
+          "reason": "",
+          "chars": 138,
+          "words": 25,
+          "opening_key": "a new mainnet opens",
+          "text": "$NOVA: A new mainnet opens; its token rises 6.0%, yet remains short of the day’s upper edge, like a bridge that stops before the far bank."
+        },
+        {
+          "case_id": "ORBIT-HOT",
+          "ok": true,
+          "reason": "",
+          "chars": 114,
+          "words": 18,
+          "opening_key": "a hot token edges",
+          "text": "$ORBIT: A hot token edges upward midway through its day's range, like a letter held between departure and arrival."
+        },
+        {
+          "case_id": "MEME-GAINERS",
+          "ok": true,
+          "reason": "",
+          "chars": 154,
+          "words": 27,
+          "opening_key": "a meme coin sits",
+          "text": "$MEME: A meme coin sits midway through its day’s span as $6M in turnover passes, like a parcel left on a landing between floors, neither edge claiming it."
+        },
+        {
+          "case_id": "VELA-LOSERS",
+          "ok": true,
+          "reason": "",
+          "chars": 148,
+          "words": 27,
+          "opening_key": "a sharp daily loss",
+          "text": "$VELA: A sharp daily loss leaves the price pressed near its session low. No sign of a return toward the high yet. The stair ends before the landing."
+        },
+        {
+          "case_id": "TIDE-HOT",
+          "ok": true,
+          "reason": "",
+          "chars": 161,
+          "words": 28,
+          "opening_key": "the token rose 1",
+          "text": "$TIDE: The token rose 1.2 while Bitcoin rose 0.3, like a letter reaching the mailbox before the rest of the mail. The envelope rests there, its route still open."
+        },
+        {
+          "case_id": "BRISK-GAINERS",
+          "ok": true,
+          "reason": "",
+          "chars": 182,
+          "words": 28,
+          "opening_key": "the token climbs 9",
+          "text": "$BRISK: The token climbs 9.1% as Bitcoin’s rise stays smaller, like a stairwell gaining floors while fewer tickets are punched than usual. The next landing remains outside the frame."
+        },
+        {
+          "case_id": "STILL-HOT",
+          "ok": true,
+          "reason": "",
+          "chars": 112,
+          "words": 18,
+          "opening_key": "a small gain against",
+          "text": "$STILL: A small gain against Bitcoin’s decline is a penciled balance on a bill whose other column keeps falling."
+        },
+        {
+          "case_id": "FRAME-LOSERS",
+          "ok": true,
+          "reason": "",
+          "chars": 160,
+          "words": 28,
+          "opening_key": "near the lower end",
+          "text": "$FRAME: Near the lower end of its day’s narrow span, a crypto token draws heavier turnover than usual, like a queue advancing only as far as the counter’s edge."
+        }
+      ]
+    },
+    "verdict": {
+      "verdict": "variant",
+      "by": "pass_rate"
+    },
+    "judge": {
+      "variant": 9,
+      "baseline": 3,
+      "tie": 0,
+      "invalid": 0
+    }
+  },
+  "candidates": [
+    {
+      "gen": 1,
+      "summary": "Add an operational guard against generic market imagery implicated by the current failure.",
+      "ops": [
+        {
+          "section": "shortpost",
+          "action": "add_bullet",
+          "new": "Do not use generic market imagery such as “the tide”; any image must be specifically derived from this token’s data relation.",
+          "source": "post-patterns.md §4–§5",
+          "targets_failure": "editorial_violation",
+          "rationale": "The current eval’s only failure is “editorial_violation:the tide”; this makes the existing data-derived-image rule explicit for that generic image."
+        }
+      ],
+      "gates_ok": true,
+      "gate_errors": [],
+      "pass_rate": 1.0,
+      "decision": "variant",
+      "judge": {
+        "variant": 9,
+        "baseline": 3,
+        "tie": 0,
+        "invalid": 0
+      },
+      "verdict": {
+        "verdict": "variant",
+        "by": "pass_rate"
+      }
+    }
+  ],
+  "signature": {
+    "alg": "hmac-sha256",
+    "value": "7b7838a887f83ced41236796cced052dad69a401631ec12a704d6b8566278851",
+    "baseline_distilled_sha256": "cedc5574cb03ebeae4d02d5a7aec392e7252a80adda54007f98a64ffd0fef611",
+    "proposal_distilled_sha256": "f4e18284b0e3e16322c97b47f8038745a9412093fe18063dd39368d0897cb833",
+    "report_sha256": "74bff5f232eb048688239ade851ee10b238474f0234740586506247fcf50f11f"
+  }
+}

@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 import requests
 import logging
 from collections import defaultdict
-from config import LLM_PROVIDERS, CATEGORY_PREFERRED, COARENA_SQALPHA_DAILY_CALLS
+from config import (CACHE_DIR, LLM_PROVIDERS, CATEGORY_PREFERRED,
+                    COARENA_SQALPHA_DAILY_CALLS)
+from storage.atomic_json import atomic_write_json, valid_count
 from storage.cache import set as cache_set
 
 try:
@@ -31,10 +33,12 @@ _COARENA_ALLOWANCE_RESET_UTC: float = 0.0
 # so COARENA_ALLOWANCE_EXHAUSTED / COARENA_CALL_BUDGET each log once
 # per UTC day (kinds: "allowance", "call_budget").
 _COARENA_EXHAUSTION_LOGGED: dict = {}
-# In-process Coarena call counter for the daily call-count cap (spec
-# §5.4): reset when the UTC date changes.
+# Coarena call counter for the daily call-count cap (spec §5.4):
+# counts HTTP attempts (retries included), persisted to cache/ so a
+# restart cannot reset the day's spend (audit whole-branch A4).
 _COARENA_CALL_COUNT: int = 0
 _COARENA_CALL_COUNT_DATE: str | None = None
+_COARENA_BUDGET_FILE = f"{CACHE_DIR}/coarena_call_budget.json"
 
 # Track request timestamps per provider
 _request_history = defaultdict(list)
@@ -79,6 +83,53 @@ def _next_utc_midnight_epoch() -> float:
     return midnight.timestamp() + 86400
 
 
+def _persist_coarena_state() -> None:
+    try:
+        atomic_write_json(_COARENA_BUDGET_FILE, {
+            "date": _COARENA_CALL_COUNT_DATE,
+            "count": _COARENA_CALL_COUNT,
+            "allowance_reset_utc": _COARENA_ALLOWANCE_RESET_UTC,
+        })
+    except Exception as e:
+        print(f"  ⚠️ COARENA_BUDGET_PERSIST_FAILED|{type(e).__name__}")
+
+
+def _load_coarena_state(today: str) -> None:
+    """Restore today's persisted count/marker. Corrupt state fails
+    closed: count reads as the full cap, so the next attempt is
+    blocked instead of the budget silently resetting."""
+    global _COARENA_CALL_COUNT, _COARENA_ALLOWANCE_RESET_UTC
+    import json
+    import os
+    if not os.path.exists(_COARENA_BUDGET_FILE):
+        _COARENA_CALL_COUNT = 0
+        return
+    try:
+        with open(_COARENA_BUDGET_FILE) as f:
+            data = json.load(f)
+    except Exception:
+        data = None
+    if not isinstance(data, dict):
+        print("  ⚠️ COUNTER_CORRUPT|coarena budget unreadable, "
+              "failing closed at cap")
+        _COARENA_CALL_COUNT = COARENA_SQALPHA_DAILY_CALLS
+        return
+    if data.get("date") == today:
+        count = data.get("count", 0)
+        if valid_count(count):
+            _COARENA_CALL_COUNT = count
+        else:
+            print(f"  ⚠️ COUNTER_CORRUPT|coarena count={count!r}, "
+                  "failing closed at cap")
+            _COARENA_CALL_COUNT = COARENA_SQALPHA_DAILY_CALLS
+    else:
+        _COARENA_CALL_COUNT = 0
+    reset = data.get("allowance_reset_utc")
+    if isinstance(reset, (int, float)) and reset == reset:
+        _COARENA_ALLOWANCE_RESET_UTC = max(
+            _COARENA_ALLOWANCE_RESET_UTC, float(reset))
+
+
 def _coarena_allowance_exhausted() -> bool:
     """True while the Luna allowance-exhaustion marker is active."""
     return time.time() < _COARENA_ALLOWANCE_RESET_UTC
@@ -92,6 +143,7 @@ def _set_coarena_allowance_exhausted(kind: str, log_line: str) -> None:
     """
     global _COARENA_ALLOWANCE_RESET_UTC
     _COARENA_ALLOWANCE_RESET_UTC = _next_utc_midnight_epoch()
+    _persist_coarena_state()
     today = _utc_today()
     if _COARENA_EXHAUSTION_LOGGED.get(kind) != today:
         _COARENA_EXHAUSTION_LOGGED[kind] = today
@@ -101,17 +153,17 @@ def _set_coarena_allowance_exhausted(kind: str, log_line: str) -> None:
 def _check_coarena_call_budget() -> str | None:
     """Enforce the daily Luna call-count cap (spec §5.4).
 
-    Increments the in-process counter for this invocation (callers
-    check the marker first, so a blocked call never increments).
-    Returns an error string when the cap is reached — the caller
-    returns it without sending — else None.
+    Called once per HTTP attempt (retries count, audit A4) right
+    before sending. Returns an error string when the cap is
+    reached — the caller returns it without sending — else None.
     """
     global _COARENA_CALL_COUNT, _COARENA_CALL_COUNT_DATE
     today = _utc_today()
     if _COARENA_CALL_COUNT_DATE != today:
         _COARENA_CALL_COUNT_DATE = today
-        _COARENA_CALL_COUNT = 0
+        _load_coarena_state(today)
     _COARENA_CALL_COUNT += 1
+    _persist_coarena_state()
     if _COARENA_CALL_COUNT > COARENA_SQALPHA_DAILY_CALLS:
         _set_coarena_allowance_exhausted(
             "call_budget",
@@ -123,10 +175,19 @@ def _check_coarena_call_budget() -> str | None:
     return None
 
 
-def _can_send(provider_name: str) -> bool:
-    """Check if provider is within rate limit"""
+def _can_send(provider_name: str, *, allow_disabled: bool = False) -> bool:
+    """Check if provider is within rate limit.
+
+    allow_disabled bypasses the enabled check only (the
+    per-minute throttle still applies). Used by generate()'s
+    explicit provider list: the short-post path lists DeepSeek
+    explicitly while its config entry stays enabled: False, so
+    the default rotation (articles) never picks it.
+    """
     cfg = LLM_PROVIDERS.get(provider_name)
-    if not cfg or not cfg.get("enabled", True):
+    if not cfg:
+        return False
+    if not cfg.get("enabled", True) and not allow_disabled:
         return False
     rpm = cfg.get("requests_per_minute", 30)
     now = time.time()
@@ -150,7 +211,7 @@ def _get_providers_by_priority() -> list:
             continue
         # Luna allowance exhausted (402 or daily call-count cap):
         # skip until the next 00:00 UTC so drafts go straight to
-        # BlockRun/Groq with no per-draft 402 tax.
+        # Groq with no per-draft 402 tax.
         if provider == "coarena_luna" and _coarena_allowance_exhausted():
             continue
         providers.append((provider, cfg.get("weight", 1)))
@@ -162,20 +223,121 @@ def _record_request(provider_name: str):
     _request_history[provider_name].append(time.time())
 
 
+def _normalize_thinking(value) -> str | None:
+    """Normalize a thinking setting to "enabled"/"disabled" or None.
+
+    Accepts the docs' dict form {"type": "enabled"} or a plain
+    string. Anything else (None, unknown) returns None.
+    """
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        value = value.get("type")
+    if isinstance(value, str) and value in ("enabled", "disabled"):
+        return value
+    return None
+
+
+def build_payload(provider: str, cfg: dict, user_prompt: str,
+                  system_prompt: str, max_tokens: int | None = None,
+                  temperature: float | None = None,
+                  thinking: "str | dict | None" = None,
+                  reasoning_effort: str | None = None) -> dict:
+    """Build the exact JSON payload _call_provider posts.
+
+    Rules:
+    - max_tokens: explicit arg wins, else the provider default.
+    - temperature: explicit arg wins (prompts v3 per-PATH override:
+      short posts 0.75, long-form 0.6), else the provider default.
+      Ignored when DeepSeek thinking is enabled (omitted there).
+    - Non-DeepSeek providers: unchanged behavior — temperature +
+      top_p always; reasoning_effort/include_reasoning only when
+      the provider config carries them (Groq).
+    - DeepSeek (api-docs.deepseek.com/guides/thinking_mode/):
+      thinking is ON by default at effort high, so this function
+      ALWAYS sends {"thinking": {"type": ...}} explicitly —
+      resolved per-call > provider config > "disabled". A per-call
+      thinking value for a non-DeepSeek provider is ignored (the
+      parameter is DeepSeek-only; sending it elsewhere risks a
+      400). When thinking is enabled, temperature is OMITTED (the
+      docs: accepted but no effect in thinking mode) and
+      reasoning_effort is sent when resolved (per-call > config;
+      omitted means the API default, high). When disabled,
+      temperature/top_p are sent as configured and no
+      reasoning_effort is sent. top_p is sent as configured in
+      both modes (flash clamps it to >=0.95 server-side in thinking
+      mode; fixed at 1.0 when not thinking).
+    """
+    resolved_max = max_tokens if max_tokens is not None else cfg["max_tokens"]
+    resolved_temp = temperature if temperature is not None else cfg["temperature"]
+    payload = {
+        "model": cfg["model"],
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "max_tokens": resolved_max,
+        "top_p": cfg["top_p"],
+    }
+    if provider == "deepseek":
+        mode = (_normalize_thinking(thinking)
+                or _normalize_thinking(cfg.get("thinking"))
+                or "disabled")
+        payload["thinking"] = {"type": mode}
+        if mode == "enabled":
+            # Temperature omitted: ignored in thinking mode.
+            effort = reasoning_effort or cfg.get("reasoning_effort")
+            if effort:
+                payload["reasoning_effort"] = effort
+        else:
+            payload["temperature"] = resolved_temp
+        return payload
+    payload["temperature"] = resolved_temp
+    # Provider-specific extras, only when configured — e.g. Groq's
+    # reasoning_effort is a 400 on providers that don't support it;
+    # Inferway Qwen4's chat_template_kwargs disables its unbounded
+    # thinking (17 Dec 2026: 6000 reasoning tokens, empty content).
+    for extra in ("reasoning_effort", "include_reasoning",
+                  "chat_template_kwargs"):
+        if extra in cfg:
+            payload[extra] = cfg[extra]
+    return payload
+
+
 def _call_provider(provider: str, user_prompt: str, system_prompt: str,
                    max_retries: int, backoff: int,
                    max_tokens: int | None = None,
-                   output_format: str | None = None) -> tuple[str | None, str | None]:
+                   output_format: str | None = None,
+                   temperature: float | None = None,
+                   thinking: "str | dict | None" = None,
+                   reasoning_effort: str | None = None,
+                   allow_disabled: bool = False) -> tuple[str | None, str | None]:
     """
     Call a specific provider.
     Returns (content, error_message)
     max_tokens overrides the provider's configured budget when given
     (V3 long-form only — short posts always use the configured value).
+    temperature overrides the provider's configured temperature when
+    given (prompts v3, 7 Dec 2026 — per-PATH setting: short posts
+    0.75, long-form 0.6 — NOT per provider, so a Groq short post
+    also runs at 0.75 and a Groq article at 0.6); None keeps the
+    configured value. Appended after output_format so existing
+    positional callers keep working.
     output_format="json" skips the <post>-tag extraction and returns
     the raw stripped content (step 1 short-form JSON path); the
     default (None) keeps the tag extraction — the reasoning-leak guard
     is NOT weakened. Appended after max_tokens so existing positional
     callers keep working.
+    thinking/reasoning_effort are DeepSeek-only per-call overrides
+    (see build_payload): thinking "enabled"/"disabled" (or the docs'
+    {"type": ...} dict), reasoning_effort "low"/"high"/"max". They
+    are ignored for non-DeepSeek providers, and default to the
+    provider config (thinking defaults to "disabled" — the API
+    default is ON, so an explicit disabled is required).
+    allow_disabled bypasses the enabled check only (see _can_send);
+    generate() passes it for providers on an explicit list. A
+    provider with no api_key is never called through this flag —
+    generate() skips it first.
     """
     global last_call_meta
     cfg = LLM_PROVIDERS.get(provider)
@@ -194,12 +356,8 @@ def _call_provider(provider: str, user_prompt: str, system_prompt: str,
         if _coarena_allowance_exhausted():
             return None, ("Coarena allowance exhausted for coarena_luna "
                           "(HTTP 402 / daily budget, resets 00:00 UTC)")
-        budget_error = _check_coarena_call_budget()
-        if budget_error is not None:
-            return None, budget_error
-
     # Check rate limit
-    if not _can_send(provider):
+    if not _can_send(provider, allow_disabled=allow_disabled):
         if cfg.get("enabled", True):
             # Local per-minute throttle: a rate-limit signal, like a
             # server 429 — the JIT pool treats it as one.
@@ -211,21 +369,17 @@ def _call_provider(provider: str, user_prompt: str, system_prompt: str,
         "Content-Type": "application/json"
     }
 
-    payload = {
-        "model": cfg["model"],
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt}
-        ],
-        "max_tokens": max_tokens if max_tokens is not None else cfg["max_tokens"],
-        "temperature": cfg["temperature"],
-        "top_p": cfg["top_p"],
-    }
-    # Provider-specific extras, only when configured — e.g. Groq's
-    # reasoning_effort is a 400 on providers that don't support it.
-    for extra in ("reasoning_effort", "include_reasoning"):
-        if extra in cfg:
-            payload[extra] = cfg[extra]
+    payload = build_payload(provider, cfg, user_prompt, system_prompt,
+                            max_tokens=max_tokens,
+                            temperature=temperature,
+                            thinking=thinking,
+                            reasoning_effort=reasoning_effort)
+
+    # DeepSeek thinking calls legitimately take 45-120s; the 30s
+    # timeout is tuned for Luna/Groq. Short posts run thinking OFF
+    # (~10s), so 120s is headroom, not a wait. Timeout is
+    # transport, not payload — it never changes what is sent.
+    timeout = cfg.get("timeout", 120 if provider == "deepseek" else 30)
 
     current_backoff = backoff
 
@@ -236,12 +390,16 @@ def _call_provider(provider: str, user_prompt: str, system_prompt: str,
             # per-minute throttle too. Previously only successes were
             # recorded, so the throttle never engaged while every
             # attempt failed and Groq 429'd us server-side.
+            if provider == "coarena_luna":
+                budget_error = _check_coarena_call_budget()
+                if budget_error is not None:
+                    return None, budget_error
             _record_request(provider)
             response = requests.post(
                 cfg["api_url"],
                 headers=headers,
                 json=payload,
-                timeout=30,
+                timeout=timeout,
             )
 
             if response.status_code == 200:
@@ -293,6 +451,11 @@ def _call_provider(provider: str, user_prompt: str, system_prompt: str,
                             "provider": provider,
                             "model": cfg["model"],
                             "usage": data.get("usage", {}) or {},
+                            # Article redesign §6.6a: finish_reason is
+                            # needed for NON-empty replies too — a
+                            # reply cut by length looks like success
+                            # without it.
+                            "finish_reason": choice.get("finish_reason"),
                         }
                         return content, None
                     else:
@@ -328,8 +491,8 @@ def _call_provider(provider: str, user_prompt: str, system_prompt: str,
                 return None, f"Model gone (HTTP {response.status_code}) for {provider}"
 
             elif response.status_code == 400 and "unknown model" in response.text.lower():
-                # Dead model ID reported as 400, not 404/410 (BlockRun
-                # proxy, 2026-11-09: nvidia/deepseek-v4-flash). Retrying
+                # Dead model ID reported as 400, not 404/410 (seen
+                # 2026-11-09: nvidia/deepseek-v4-flash). Retrying
                 # is pointless — disable until restart like a 404/410.
                 _DISABLED_PROVIDERS.add(provider)
                 print(f"  ❌ HTTP 400: unknown model, "
@@ -387,15 +550,34 @@ def generate(user_prompt: str,
              backoff: int = 10,
              use_cache: bool = True,
              max_tokens: int | None = None,
-             output_format: str | None = None) -> str | None:
+             output_format: str | None = None,
+             temperature: float | None = None,
+             providers: "list[str] | None" = None,
+             thinking: "str | dict | None" = None,
+             reasoning_effort: str | None = None) -> str | None:
     """
     Generate content with priority fallback.
     Higher weight = higher priority (tried first).
     Falls back to next provider if current fails.
     max_tokens overrides every provider's configured budget for this
     call only (V3 long-form); None keeps the configured values.
+    temperature overrides every provider's configured temperature
+    for this call only (prompts v3 — per PATH, not per provider);
+    None keeps the configured values. The cache key uses the
+    EFFECTIVE temperature, so a response generated at the override
+    never collides with one generated at the provider default.
     output_format="json" is passed through to _call_provider (skips
     the <post>-tag extraction); None keeps the default tag path.
+    providers: an explicit ordered try-list (short-post path:
+    ["deepseek", "coarena_luna", "groq"]). A listed provider
+    bypasses the enabled flag — that is how short posts reach
+    DeepSeek while its config entry stays enabled: False — but a
+    listed provider with no api_key is SKIPPED, so a missing key
+    falls through to Luna instead of sending an empty Bearer.
+    When providers is None, the default weight rotation runs
+    (articles). thinking/reasoning_effort are DeepSeek-only
+    per-call overrides (see build_payload); None keeps the
+    provider-config defaults.
     """
     if system_prompt is None:
         system_prompt = DEFAULT_SYSTEM
@@ -407,6 +589,12 @@ def generate(user_prompt: str,
         call_kwargs["max_tokens"] = max_tokens
     if output_format is not None:
         call_kwargs["output_format"] = output_format
+    if temperature is not None:
+        call_kwargs["temperature"] = temperature
+    if thinking is not None:
+        call_kwargs["thinking"] = thinking
+    if reasoning_effort is not None:
+        call_kwargs["reasoning_effort"] = reasoning_effort
 
     # Check cache first
     if use_cache and provider is None:
@@ -423,8 +611,47 @@ def generate(user_prompt: str,
         content, error = _call_provider(provider, user_prompt, system_prompt, max_retries, backoff,
                                         **call_kwargs)
         if content and use_cache:
-            cache_set(user_prompt, system_prompt, cfg["model"], cfg["temperature"], content)
+            eff_temp = (temperature if temperature is not None
+                        else cfg["temperature"])
+            cache_set(user_prompt, system_prompt, cfg["model"], eff_temp, content)
         return content
+
+    # Explicit provider list (short-post path): try exactly these
+    # providers, in the given order. Listed providers bypass the
+    # enabled flag (see providers in the docstring); a listed
+    # provider with no api_key is skipped, never called.
+    if providers is not None:
+        attempted = []
+        for prov in providers:
+            cfg = LLM_PROVIDERS.get(prov)
+            if not cfg:
+                print(f"  ❌ Unknown provider: {prov}")
+                continue
+            if not cfg.get("api_key"):
+                print(f"  ⏭️ Skipping {prov}: no api_key configured")
+                continue
+            attempted.append(prov)
+            print(f"  🎯 Trying {prov} (explicit "
+                  f"{len(attempted)}/{len(providers)})...")
+
+            content, error = _call_provider(
+                prov, user_prompt, system_prompt, max_retries, backoff,
+                allow_disabled=True, **call_kwargs)
+
+            if content:
+                # Save to cache with provider-specific key
+                if use_cache:
+                    eff_temp = (temperature if temperature is not None
+                                else cfg["temperature"])
+                    cache_set(user_prompt, system_prompt, cfg["model"], eff_temp, content)
+                return content
+
+            print(f"  ⚠️ {prov} failed: {error}")
+            print("  🔁 Falling back to next provider...")
+            time.sleep(2)
+
+        print("  ❌ All providers failed. Tried: " + ", ".join(attempted))
+        return None
 
     # Priority fallback: category-preferred provider first (if enabled),
     # then the remaining providers in weight order.
@@ -447,7 +674,9 @@ def generate(user_prompt: str,
             # Save to cache with provider-specific key
             if use_cache:
                 cfg = LLM_PROVIDERS.get(prov)
-                cache_set(user_prompt, system_prompt, cfg["model"], cfg["temperature"], content)
+                eff_temp = (temperature if temperature is not None
+                            else cfg["temperature"])
+                cache_set(user_prompt, system_prompt, cfg["model"], eff_temp, content)
             return content
         
         print(f"  ⚠️ {prov} failed: {error}")

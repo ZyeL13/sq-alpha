@@ -16,6 +16,7 @@ from prompts.styles import (
     insufficient_insight,
     select_editorial_style,
 )
+import pytest
 
 
 def _token(**overrides):
@@ -31,6 +32,19 @@ def _token(**overrides):
 
 
 # --- select_editorial_style ---
+
+@pytest.fixture(autouse=True)
+def _legacy_json_shortform_path(monkeypatch):
+    """Pin the legacy JSON short-form path: this file's tests were
+    written against generate_post's old JSON behavior. The dedicated
+    short-post path (3 Dec 2026, SHORTPOST_ENABLED, default true)
+    routes first; disable it here so these tests keep testing the
+    path they pin. New-path behavior is covered in
+    tests/test_shortpost.py."""
+    import generators.post_generator as pg
+
+    monkeypatch.setattr(pg, "SHORTPOST_ENABLED", False)
+
 
 def test_default_is_analytical():
     assert select_editorial_style(_token()) == "analytical"
@@ -250,7 +264,7 @@ def test_generate_post_skips_without_calling_llm(monkeypatch):
 # --- quality gate: reasoning leaks from the VPS demo 2026-11-09 ---
 
 def test_validate_rejects_reasoning_leaks_from_demo():
-    """Verbatim BlockRun mistral outputs from the 2026-11-09 demo run.
+    """Verbatim reasoning-leak outputs from the 2026-11-09 demo run.
 
     Both were returned as the "post" and PASSED the old gate.
     """

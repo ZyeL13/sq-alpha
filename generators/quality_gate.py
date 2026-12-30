@@ -2,7 +2,7 @@
 import re
 from collections import defaultdict
 from storage.post_history import get_recent_posts
-from prompts.styles import EDITORIAL_FORBIDDEN
+from prompts.styles import EDITORIAL_FORBIDDEN, SLOP_PHRASES
 
 # Patterns that indicate reasoning/planning (HARUS ditolak)
 REJECT_PATTERNS = [
@@ -20,7 +20,7 @@ REJECT_PATTERNS = [
     r"(?i)^hmm",
     r"(?i)let me check",
     r"(?i)hold on",
-    # Demo 2026-11-09 (BlockRun mistral): chain-of-thought returned as
+    # Demo 2026-11-09: chain-of-thought returned as
     # the "post" and passed the old gate. These cover its exact shapes:
     # "We need to produce a short post...", "I need to find an anomaly...",
     # "Let's draft:", "First line: ...", "Let's count approximate...",
@@ -64,6 +64,98 @@ LONGFORM_REJECT_PATTERNS = [
 # an article below this is a truncated generation, not an article.
 LONGFORM_MIN_BODY_CHARS = 600
 LONGFORM_MAX_TITLE_CHARS = 200
+# Article redesign §6.4/§6.5: per-section word minimums for the
+# section-completeness check, and the headline cap (also enforced by
+# the JSON validator, gate 5).
+LONGFORM_MIN_SECTION_WORDS = 30
+LONGFORM_MIN_CONCLUSION_WORDS = 25
+LONGFORM_MAX_HEADLINE_CHARS = 90
+# The 5 article part labels, in order (Chronicles, 5-part
+# refactor). Shared by the text-path completeness check here and
+# the JSON validator.
+LONGFORM_SECTIONS = (
+    "THE OPENING",
+    "THE DEVELOPMENT",
+    "THE HIDDEN CONTEXT",
+    "THE UNWRITTEN CONFLICT",
+    "THE UNWRITTEN",
+)
+
+
+def split_longform_sections(content: str) -> dict:
+    """Split a text article body into {LABEL: prose} by its
+    uppercase section-label lines. Text before the first label
+    (e.g. the prepended $SYMBOL first line) is ignored. Labels not
+    present are absent from the dict."""
+    sections = {}
+    current = None
+    for line in (content or "").split("\n"):
+        stripped = line.strip()
+        if stripped in LONGFORM_SECTIONS:
+            current = stripped
+            sections[current] = []
+        elif current is not None:
+            sections[current].append(line)
+    return {k: "\n".join(v).strip() for k, v in sections.items()}
+
+
+def _section_word_count(text: str) -> int:
+    return len((text or "").split())
+
+
+# The killed opening skeleton (Chronicles): an opening that leads
+# with the tape summary instead of the tension — $SYMBOL + a move +
+# a price/volume figure, or a first sentence that IS a
+# price/percentage/volume summary. The prompt forbids it ("never a
+# mechanical price, percentage, or volume summary"); this gate
+# catches the shape when the model writes it anyway. A literary
+# opening leads with the tension, not the tape, so a first sentence
+# that only names the move and its numbers is mechanical even when
+# it does not start with the cashtag.
+_MECHANICAL_MOVE_RE = re.compile(
+    r"\b(?:fell|rose|dropped|climbed|collapsed|surged|plunged|soared|"
+    r"slid|gained|lost|tumbled|jumped|halved|doubled|declined|advanced|"
+    r"retreated|sank|rallied|slumped|edged|moved|collapse|crash|rally|"
+    r"slide|drop|gain|loss|fall|rise|climb|jump|surge|plunge|tumble|"
+    r"down|up)\b",
+    re.IGNORECASE)
+_MECHANICAL_FIGURE_RE = re.compile(
+    r"\$\s*[\d,]+(?:\.\d+)?|\d[\d,]*\.?\d*\s*%|\d[\d,]*\.?\d*\s*x\b",
+    re.IGNORECASE)
+_MECHANICAL_VOLUME_RE = re.compile(r"\bvolume\b", re.IGNORECASE)
+
+
+def _first_sentence(text: str) -> str:
+    stripped = (text or "").strip()
+    if not stripped:
+        return ""
+    parts = re.split(r"(?<=[.!?])\s+", stripped)
+    return parts[0] if parts else stripped
+
+
+def is_mechanical_opening(opening: str, symbol: str = None) -> bool:
+    """True when the opening is the killed skeleton: it opens with
+    $SYMBOL + an up/down move + a price/volume summary, or its
+    first sentence is a price/percentage/volume summary."""
+    text = (opening or "").strip()
+    if not text:
+        return False
+    first = _first_sentence(text)
+    has_move = bool(_MECHANICAL_MOVE_RE.search(first))
+    has_figure = bool(_MECHANICAL_FIGURE_RE.search(first))
+    has_volume = bool(_MECHANICAL_VOLUME_RE.search(first))
+    # Killed skeleton: $SYMBOL first, then a move and a price or
+    # volume figure in the same opening sentence.
+    if symbol and text.lower().startswith(f"${symbol.lower()}"):
+        if has_move and (has_figure or has_volume):
+            return True
+    # Price/percentage/volume summary as the first sentence: a move
+    # with a figure, or a volume figure.
+    if has_move and has_figure:
+        return True
+    if has_volume and has_figure:
+        return True
+    return False
 
 
 def _has_leak_patterns(content: str, patterns) -> bool:
@@ -141,6 +233,63 @@ def has_editorial_violation(content: str) -> str | None:
     return None
 
 
+# Hedge words: one is honest uncertainty, two or more in one post
+# is the hedge-stack that reads as generic AI caution. Whole-word
+# match so "might" inside another word never counts. Verified
+# 23 Dec 2026: no good fewshot post carries even one, so the >=2
+# bar cannot false-positive on the calibration set (the shrug
+# fewshot failed the Antigravity run; here it passes).
+_HEDGE_WORDS = (
+    "perhaps", "maybe", "might", "potentially", "possibly",
+    "arguably", "seemingly", "probably",
+)
+_HEDGE_RE = re.compile(
+    r"\b(?:" + "|".join(_HEDGE_WORDS) + r")\b", re.IGNORECASE)
+
+# Press-release openers: only slop when they open the post, so
+# they are checked against the first sentence, not the whole text.
+_SLOP_OPENERS = (
+    "in a groundbreaking",
+    "we're excited",
+    "we are excited",
+    "thrilled to announce",
+    "in a world where",
+    "let's dive in",
+    "lets dive in",
+)
+
+
+def find_slop_issue(content: str) -> str | None:
+    """Anti-slop gate (persona-lock port): corporate filler,
+    press-release openers, "as an AI", and hedge-stacks.
+
+    Returns a short reason string, or None when clean. Wired into
+    every production validator — validate_shortpost and
+    validate_note (the generation paths, whose retry loops
+    re-roll on any validation failure) as well as validate_post
+    and validate_longform (the pool/article backstop) — so no
+    draft reaches the pool carrying slop, whatever the pool
+    size. Phrase matching is word-boundary based: a substring
+    match false-positived on "as an airdrop" via "as an ai"
+    (audit round 6, B1). Curly apostrophes are normalised so
+    "let’s dive in" cannot slip past the straight-quote phrase.
+    """
+    if not content:
+        return None
+    lowered = content.lower().replace("\u2019", "'")
+    for phrase in SLOP_PHRASES:
+        if re.search(rf"\b{re.escape(phrase)}\b", lowered):
+            return f"slop phrase: {phrase}"
+    first = _first_sentence(content).lower().replace("\u2019", "'")
+    for opener in _SLOP_OPENERS:
+        if first.startswith(opener):
+            return f"slop opener: {opener}"
+    hedges = _HEDGE_RE.findall(content)
+    if len(hedges) >= 2:
+        return f"hedge stack: {', '.join(h.lower() for h in hedges)}"
+    return None
+
+
 def has_double_symbol(content: str, symbol: str) -> bool:
     """Check if symbol appears more than twice"""
     if not content or not symbol:
@@ -176,8 +325,15 @@ def clean_redundant_symbol_references(content: str, symbol: str) -> str:
     head, tail = content[:first_end], content[first_end:]
     return head + pattern.sub("the token", tail)
 
-def proofread_post(content: str, symbol: str) -> str:
-    """Clean up formatting, remove redundant phrases, ensure consistent CTA"""
+def proofread_post(content: str, symbol: str, range_position=None) -> str:
+    """Clean up formatting, remove redundant phrases, ensure consistent CTA.
+
+    `range_position` (optional): the snapshot's 0-1 range-position
+    ratio. When given, a bare decimal that is a rounded rendering
+    of it is left alone by step 5 — it is a ratio, not a price
+    (Bug 2, 30 Nov $ROBO). Callers that do not pass it keep the old
+    behaviour: every bare 4+-decimal number gets $.
+    """
     import re
     
     if not content or not symbol:
@@ -209,6 +365,26 @@ def proofread_post(content: str, symbol: str) -> str:
         next_char_pos = match.end()
         if next_char_pos < len(content) and content[next_char_pos].isalpha():
             return match.group(0)  # Biarkan saja (ini volume)
+        # Angka diikuti % adalah persentase, bukan harga — jangan
+        # beri $ (mis. +10.5885% harus tetap +10.5885%).
+        if next_char_pos < len(content) and content[next_char_pos] == '%':
+            return match.group(0)
+        # Bug 2 (30 Nov, $ROBO): a bare decimal that is a rounded
+        # rendering of the snapshot's range_position (a 0-1 ratio,
+        # e.g. 0.2146 for 0.21463414634146338) is NOT a price — do
+        # not $ it, or the post-proofread safety net rejects the
+        # draft on the phantom "$0.2146". Rounding-equality, NOT a
+        # tolerance band: round(snapshot, N cited decimals) must
+        # equal the cited value, so a real sub-$1 price that merely
+        # sits near range_position (e.g. 0.2147) still gets $.
+        if range_position is not None:
+            try:
+                rp = float(range_position)
+                decimals = len(num_str.split(".")[1])
+                if round(rp, decimals) == float(num_str):
+                    return match.group(0)
+            except (TypeError, ValueError):
+                pass
         try:
             num = float(num_str)
             if num < 0.001:
@@ -219,9 +395,17 @@ def proofread_post(content: str, symbol: str) -> str:
                 return f"${num:.2f}"
         except:
             return match.group(0)
-    
-    # Cari angka dengan 4+ desimal, lewati yang sudah ada $ di depannya
-    content = re.sub(r'(?<!\$)(\d+\.\d{4,})', format_price, content)
+
+    # Cari angka dengan 4+ desimal, lewati yang sudah ada $ di depannya.
+    # Bug 1 (29 Nov): (?<!\$) saja tidak cukup — di dalam
+    # "$1,292,224.53505" substring "224.53505" didahului "," (bukan
+    # "$"), jadi ikut ter-format menjadi "$224.54" dan merusak angka
+    # ("$1,292,$224.54"). Lookbehind juga menolak "," dan digit, jadi
+    # grup digit yang merupakan bagian dari angka berkoma (atau dari
+    # angka yang lebih panjang) tidak pernah cocok.
+    # Bug 2 (30 Nov): a bare decimal that rounds to range_position
+    # is skipped inside format_price above (range_position kwarg).
+    content = re.sub(r'(?<![\$,0-9])(\d+\.\d{4,})', format_price, content)
     
     # 6. Jika tidak ada blank line, pecah berdasarkan kalimat
     if '\n\n' not in content:
@@ -283,6 +467,10 @@ def validate_post(content: str, symbol: str = None) -> tuple[bool, str]:
     if violation:
         return False, f"Editorial violation: {violation}"
 
+    slop = find_slop_issue(content)
+    if slop:
+        return False, f"Slop violation: {slop}"
+
     if len(content) < 100:
         return False, "Content too short"
 
@@ -319,6 +507,27 @@ def validate_longform(title: str, content: str, symbol: str = None) -> tuple[boo
     if symbol and has_double_symbol(content, symbol):
         return False, "Double symbol detected"
 
+    # Section completeness (article redesign §6.4/§6.6b, text path):
+    # all 5 labels present, each part meets its word minimum
+    # (THE UNWRITTEN >= 25, the others >= 30), and THE UNWRITTEN
+    # ends with a period and carries no "?" — a cut article must
+    # never pass this gate.
+    sections = split_longform_sections(content)
+    for label in LONGFORM_SECTIONS:
+        text = sections.get(label, "")
+        words = _section_word_count(text)
+        if not text:
+            return False, f"Missing section: {label}"
+        if label == "THE UNWRITTEN":
+            if words < LONGFORM_MIN_CONCLUSION_WORDS:
+                return False, "THE UNWRITTEN too short"
+            if "?" in text:
+                return False, "THE UNWRITTEN has question"
+            if not text.rstrip().endswith("."):
+                return False, "THE UNWRITTEN incomplete"
+        elif words < LONGFORM_MIN_SECTION_WORDS:
+            return False, f"{label} too short"
+
     # Pattern-only leak scan (filtered list); no first-word heuristic:
     # a section heading is legitimate in an article.
     if _has_leak_patterns(content, LONGFORM_REJECT_PATTERNS):
@@ -327,6 +536,10 @@ def validate_longform(title: str, content: str, symbol: str = None) -> tuple[boo
     violation = has_editorial_violation(content)
     if violation:
         return False, f"Editorial violation: {violation}"
+
+    slop = find_slop_issue(content)
+    if slop:
+        return False, f"Slop violation: {slop}"
 
     content = re.sub(r'\$([A-Z]+)[\'"]?s\b', r'$\1', content)
 
@@ -364,6 +577,122 @@ def is_similar_to_recent(content: str, threshold: float = 0.85) -> bool:
         if similarity > threshold:
             return True
     return False
+
+
+# ------------------------------------------------------- experiment modes
+# Mode-validation helpers (worker C, audit §G). ADDITIVE ONLY: these
+# are called by generate_post when a mode is set; validate_post /
+# validate_longform behaviour is unchanged. Every helper returns a
+# plain predicate; validate_mode_post combines them per mode and
+# reports the first failure as (False, reason).
+
+MODE_NAMES = ("pulse", "contrarian", "onchain")
+
+# Contrarian falsifiability phrases (audit §G.3: "what would prove
+# the author wrong"). Case-insensitive substring match.
+FALSIFIABILITY_PHRASES = (
+    "wrong if",
+    "would prove",
+    "changes my mind",
+    "invalidate",
+    "unless",
+    "prove me wrong",
+)
+
+# A unit-carrying number: a $ amount, a percent, a multiple (x), a
+# K/M/B-suffixed figure, or a spelled-out million/billion/trillion.
+# A bare number ("40,000") is NOT unit-carrying — it cites nothing
+# checkable on its own. Word boundaries keep "3 months" / "5 days"
+# from matching as a unit.
+_UNIT_NUMBER_RE = re.compile(
+    r"\$\s*\d"
+    r"|\d[\d,]*\.?\d*\s*(%|[xX]\b|[KMB]\b|million\b|billion\b|trillion\b)",
+    re.IGNORECASE)
+
+# The word "watch" as a whole word (not "watching" / "watchlist").
+_WATCH_RE = re.compile(r"\bwatch\b", re.IGNORECASE)
+
+MAX_HEADLINE_LINE_CHARS = 90
+
+
+def ends_with_question(post: str) -> bool:
+    """True when the post's last non-blank character is '?'. The
+    question gate (audit §G.5): every experiment post ends with
+    ONE specific question."""
+    return bool((post or "").strip().endswith("?"))
+
+
+def has_falsifiability_phrase(post: str) -> bool:
+    """True when the post names what would prove the author wrong."""
+    lowered = (post or "").lower()
+    return any(phrase in lowered for phrase in FALSIFIABILITY_PHRASES)
+
+
+def has_unit_number(post: str) -> bool:
+    """True when the post carries >= 1 unit-carrying number."""
+    return bool(_UNIT_NUMBER_RE.search(post or ""))
+
+
+def has_watch_clause(post: str) -> bool:
+    """True when the word "watch" appears in the last two sentences
+    (audit §G.4: "what to watch next")."""
+    sentences = [s.strip() for s in
+                 re.split(r"(?<=[.!?])\s+", (post or "").strip()) if s.strip()]
+    tail = " ".join(sentences[-2:])
+    return bool(_WATCH_RE.search(tail))
+
+
+def _headline_lines(post: str) -> list:
+    """Non-empty lines of the post's first paragraph (the headline
+    block): text before the first blank line."""
+    first = re.split(r"\n\s*\n", (post or "").strip(), maxsplit=1)[0]
+    return [line.strip() for line in first.split("\n") if line.strip()]
+
+
+def check_pulse_headline(post: str, symbol: str = None) -> tuple:
+    """Market Pulse headline rule (audit §G.2): the headline block
+    is at most 2 lines, each <= 90 chars, and the second line
+    exists and is non-empty. Line 1 starting with $SYMBOL is NOT
+    checked here — validate_draft_json already enforces it
+    ("cashtag_not_first") before this runs; duplicating it would
+    double-report the same failure. Returns (True, "") or
+    (False, reason)."""
+    lines = _headline_lines(post)
+    if len(lines) < 2:
+        return (False, "mode_pulse_headline_missing_second_line")
+    if len(lines) > 2:
+        return (False, "mode_pulse_headline_too_many_lines")
+    for line in lines[:2]:
+        if len(line) > MAX_HEADLINE_LINE_CHARS:
+            return (False, "mode_pulse_headline_too_long")
+    return (True, "")
+
+
+def validate_mode_post(post: str, symbol: str, mode: str) -> tuple:
+    """Mode checks for one generated post. Question gate first
+    (all modes: the post must end with '?'), then the per-mode
+    check. Returns (True, "") or (False, reason); the caller
+    retries once with the reason, then skips. The numbers the post
+    cites were already matched to the snapshot by
+    validate_draft_json before this runs — the onchain check here
+    only adds the >= 1 unit-carrying number presence check, which
+    validate_draft_json passes vacuously with none."""
+    if mode not in MODE_NAMES:
+        return (False, f"mode_unknown:{mode}")
+    if not ends_with_question(post):
+        return (False, "mode_question_missing")
+    if mode == "pulse":
+        return check_pulse_headline(post, symbol)
+    if mode == "contrarian":
+        if not has_falsifiability_phrase(post):
+            return (False, "mode_contrarian_no_falsifiability")
+        return (True, "")
+    # onchain
+    if not has_unit_number(post):
+        return (False, "mode_onchain_no_number")
+    if not has_watch_clause(post):
+        return (False, "mode_onchain_no_watch_clause")
+    return (True, "")
 
 
 

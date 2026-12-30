@@ -8,6 +8,7 @@ import json
 import generators.post_generator as pg
 from generators.post_generator import build_prompt, generate_post
 from generators.quality_gate import is_reasoning_leak
+import pytest
 
 
 def _token(**overrides):
@@ -20,6 +21,19 @@ def _token(**overrides):
     }
     token.update(overrides)
     return token
+
+
+@pytest.fixture(autouse=True)
+def _legacy_json_shortform_path(monkeypatch):
+    """Pin the legacy JSON short-form path: this file's tests were
+    written against generate_post's old JSON behavior. The dedicated
+    short-post path (3 Dec 2026, SHORTPOST_ENABLED, default true)
+    routes first; disable it here so these tests keep testing the
+    path they pin. New-path behavior is covered in
+    tests/test_shortpost.py."""
+    import generators.post_generator as pg
+
+    monkeypatch.setattr(pg, "SHORTPOST_ENABLED", False)
 
 
 def test_reaction_prompt_uses_reaction_block_not_angle():
