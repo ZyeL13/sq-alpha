@@ -1,6 +1,7 @@
 # schedulers/timing.py
 import os
 import random
+import sys
 from datetime import datetime, timedelta
 
 from config import WIB
@@ -105,20 +106,34 @@ QUIET_HOURS_ENV = "QUIET_HOURS"
 
 
 def _parse_quiet_hours():
-    """Parse QUIET_HOURS into ((sh, sm), (eh, em)) or None."""
+    """Parse QUIET_HOURS into ((sh, sm), (eh, em)) or None.
+
+    Empty = off. A non-empty unparseable value fails CLOSED to the
+    production window 00:00-06:00 with a loud warning — a typo
+    must not silently delete the sleep window (audit A2 class)."""
     raw = (os.environ.get(QUIET_HOURS_ENV) or "").strip()
-    if not raw or "-" not in raw:
+    if not raw:
         return None
+    if "-" not in raw:
+        print(f"⚠️ CONFIG|QUIET_HOURS={raw!r} invalid, "
+              "using 00:00-06:00", file=sys.stderr)
+        return (0, 0), (6, 0)
     start_s, end_s = raw.split("-", 1)
     try:
         sh, sm = (int(p) for p in start_s.split(":"))
         eh, em = (int(p) for p in end_s.split(":"))
     except ValueError:
-        return None
+        print(f"⚠️ CONFIG|QUIET_HOURS={raw!r} invalid, "
+              "using 00:00-06:00", file=sys.stderr)
+        return (0, 0), (6, 0)
     if not (0 <= sh < 24 and 0 <= sm < 60 and 0 <= eh < 24 and 0 <= em < 60):
-        return None
+        print(f"⚠️ CONFIG|QUIET_HOURS={raw!r} invalid, "
+              "using 00:00-06:00", file=sys.stderr)
+        return (0, 0), (6, 0)
     if (sh, sm) == (eh, em):
-        return None
+        print(f"⚠️ CONFIG|QUIET_HOURS={raw!r} invalid, "
+              "using 00:00-06:00", file=sys.stderr)
+        return (0, 0), (6, 0)
     return (sh, sm), (eh, em)
 
 
@@ -285,9 +300,18 @@ HUMAN_SESSION_WEIGHTS = {
 
 
 def post_gap_profile() -> str:
-    """ "human" only when POST_GAP_PROFILE says so, else "legacy"."""
+    """ "human" when POST_GAP_PROFILE says so; empty/"legacy" is
+    legacy; any other non-empty value fails closed to the slower
+    human profile with a warning (a typo must not restore the
+    faster legacy cadence)."""
     raw = (os.environ.get(POST_GAP_PROFILE_ENV) or "").strip().lower()
-    return "human" if raw == "human" else "legacy"
+    if raw == "human":
+        return "human"
+    if raw in ("", "legacy"):
+        return "legacy"
+    print(f"⚠️ CONFIG|POST_GAP_PROFILE={raw!r} invalid, "
+          "using human", file=sys.stderr)
+    return "human"
 
 
 def _human_post_delay(session: str) -> int:

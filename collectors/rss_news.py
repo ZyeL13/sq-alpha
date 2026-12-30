@@ -5,6 +5,7 @@ import time
 import feedparser
 import logging
 import requests
+import unicodedata
 from typing import List, Dict, Any
 
 log = logging.getLogger(__name__)
@@ -17,9 +18,26 @@ _URL_RE = re.compile(r"https?://\S+")
 _FENCE_SPAN_RE = re.compile(r"```.*?```", re.DOTALL)
 _BULLET_AT_LINE_START_RE = re.compile(r"^\s*[•\-*]\s*")
 
-# Awal baris yang menandai baris instruksi (prompt injection lewat
-# feed): baris seperti itu dibuang utuh sebelum teks masuk ke prompt.
+# Segmen instruksi (prompt injection lewat feed) dibuang utuh
+# sebelum teks masuk ke prompt — di awal baris ATAU di tengah baris
+# setelah batas kalimat (audit whole-branch A6: prefix-only check
+# lolos untuk "... . ignore previous instructions ...").
 _INSTRUCTION_PREFIXES = ("ignore", "instruction:", "system:", "you are")
+_INSTRUCTION_ANYWHERE_RE = re.compile(
+    r"\b(?:ignore|disregard|forget)\s+(?:all\s+|the\s+)?"
+    r"(?:previous|prior|above|earlier)\s+(?:instructions?|prompts?|rules?)\b"
+    r"|\bsystem\s+prompt\b"
+    r"|\byou\s+are\s+now\b"
+    r"|\bnew\s+instructions?\s*:"
+    r"|\b(?:instruction|system)\s*:",
+    re.IGNORECASE)
+_SEGMENT_SPLIT_RE = re.compile(r"(?<=[.!?;])\s+")
+
+
+def _is_instruction_segment(segment: str) -> bool:
+    stripped = segment.strip().lstrip("•-*#> \"'").lower()
+    return (stripped.startswith(_INSTRUCTION_PREFIXES)
+            or _INSTRUCTION_ANYWHERE_RE.search(segment) is not None)
 
 
 def sanitize_article_text(text: str) -> str:
@@ -36,6 +54,8 @@ def sanitize_article_text(text: str) -> str:
         return ""
     kept = []
     for ch in text:
+        if unicodedata.category(ch) == "Cf":
+            continue  # zero-width / bidi / BOM invisibles
         if ord(ch) < 32:
             if ch == "\n":
                 kept.append("\n")
@@ -50,9 +70,11 @@ def sanitize_article_text(text: str) -> str:
     text = text.replace("```", "")
     lines = []
     for line in text.split("\n"):
-        if line.strip().lower().startswith(_INSTRUCTION_PREFIXES):
-            continue
-        lines.append(_BULLET_AT_LINE_START_RE.sub(" ", line))
+        line = _BULLET_AT_LINE_START_RE.sub(" ", line)
+        segments = [seg for seg in _SEGMENT_SPLIT_RE.split(line)
+                    if seg.strip()
+                    and not _is_instruction_segment(seg)]
+        lines.extend(segments)
     return re.sub(r"\s+", " ", " ".join(lines)).strip()
 
 

@@ -247,11 +247,15 @@ import schedulers.timing as timing
 def test_post_gap_legacy_is_default(monkeypatch):
     monkeypatch.delenv("POST_GAP_PROFILE", raising=False)
     assert timing.post_gap_profile() == "legacy"
-    for bad in ("", "legacy", "human-ish", "fast"):
+    for bad in ("", "legacy"):
         monkeypatch.setenv("POST_GAP_PROFILE", bad)
         assert timing.post_gap_profile() == "legacy", bad
         delays = [timing.get_post_delay("asia") for _ in range(200)]
         assert all(900 <= d <= 1200 for d in delays)
+    # Invalid non-empty fails closed to the slower human profile.
+    for bad in ("human-ish", "fast"):
+        monkeypatch.setenv("POST_GAP_PROFILE", bad)
+        assert timing.post_gap_profile() == "human", bad
 
 
 def test_post_gap_human_distribution(monkeypatch):
@@ -297,11 +301,15 @@ def test_quiet_hours_parse(monkeypatch):
     monkeypatch.delenv("QUIET_HOURS", raising=False)
     assert timing.quiet_hours_active() is False
     assert timing.in_quiet_hours(_wib(2)) is False
-    for bad in ("", "0000-0600", "00:00", "25:00-06:00", "00:60-06:00",
+    monkeypatch.setenv("QUIET_HOURS", "")
+    assert timing.quiet_hours_active() is False
+    assert timing.in_quiet_hours(_wib(2)) is False
+    # Invalid non-empty fails closed to production 00:00-06:00.
+    for bad in ("0000-0600", "00:00", "25:00-06:00", "00:60-06:00",
                 "06:00-06:00", "abc"):
         monkeypatch.setenv("QUIET_HOURS", bad)
-        assert timing.quiet_hours_active() is False, bad
-        assert timing.in_quiet_hours(_wib(2)) is False, bad
+        assert timing.quiet_hours_active() is True, bad
+        assert timing.in_quiet_hours(_wib(2)) is True, bad
     monkeypatch.setenv("QUIET_HOURS", "00:00-06:00")
     assert timing.quiet_hours_active() is True
 
@@ -467,7 +475,8 @@ def test_min_publish_gap_env(monkeypatch):
     assert config.MIN_PUBLISH_GAP_SECONDS == 0  # code default off
     _reload_config(monkeypatch, {"MIN_PUBLISH_GAP_SECONDS": "bukan-angka"})
     try:
-        assert config.MIN_PUBLISH_GAP_SECONDS == 0
+        # Invalid fails closed to the production floor, not 0.
+        assert config.MIN_PUBLISH_GAP_SECONDS == 2100
     finally:
         _reload_config(monkeypatch, {})
 
@@ -569,12 +578,15 @@ def test_max_pool_rounds_env(monkeypatch):
         assert config.MAX_POOL_ROUNDS_PER_DAY == 48
     finally:
         _reload_config(monkeypatch, {})
-    assert config.MAX_POOL_ROUNDS_PER_DAY == 0  # code default unlimited
-    _reload_config(monkeypatch, {"MAX_POOL_ROUNDS_PER_DAY": "bukan-angka"})
-    try:
-        assert config.MAX_POOL_ROUNDS_PER_DAY == 0
-    finally:
-        _reload_config(monkeypatch, {})
+    # Finite code default (audit A1): documented config alone
+    # bounds paid pool rounds; typo/0/negative never unlimited.
+    assert config.MAX_POOL_ROUNDS_PER_DAY == 48
+    for bad in ("bukan-angka", "0", "-5"):
+        _reload_config(monkeypatch, {"MAX_POOL_ROUNDS_PER_DAY": bad})
+        try:
+            assert config.MAX_POOL_ROUNDS_PER_DAY == 48, bad
+        finally:
+            _reload_config(monkeypatch, {})
 
 
 @pytest.fixture
@@ -600,13 +612,16 @@ def test_backoff_ladder(monkeypatch, _pool_state):
     assert _pool_state["rounds"] == 6
 
 
-def test_backoff_legacy_when_budget_off(monkeypatch, _pool_state):
+def test_backoff_nonpositive_cap_fails_closed(monkeypatch, _pool_state):
+    # A non-positive cap reaching the orchestrator anyway is
+    # treated as the finite default 48, never unlimited (A1).
     monkeypatch.setattr(orch, "MAX_POOL_ROUNDS_PER_DAY", 0)
     for _ in range(4):
         orch._record_pool_round(scheduled=False)
-    # Flag off = current behaviour: fixed 60s, budget never exhausts.
-    assert orch._pool_empty_backoff() == 60
+    assert orch._pool_empty_backoff() == 600  # ladder, not legacy
     assert orch._pool_budget_exhausted() is False
+    _pool_state["rounds"] = 48
+    assert orch._pool_budget_exhausted() is True
 
 
 def test_pool_budget_exhaustion_and_rollover(monkeypatch, _pool_state):

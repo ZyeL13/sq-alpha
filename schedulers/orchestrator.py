@@ -43,7 +43,7 @@ from schedulers import banner as _banner
 from schedulers import experiment as _experiment
 from schedulers.card_renderer import CardRenderError, render_card
 from schedulers.snapshot import CardSnapshot, build_snapshot, snapshot_dict_for_prompt
-from schedulers.poster import post_to_targets
+from schedulers.poster import DailyLimitReached, post_to_targets
 from storage.format_counter import get_format_counts, increment_format_count
 from storage.posts_csv import append_post_row
 from config import (
@@ -829,9 +829,10 @@ _POOL_EMPTY_BACKOFF = 60
 # are counted per 07:00 WIB reset window; over MAX_POOL_ROUNDS_PER_DAY
 # the processor sleeps to the next window instead of burning draft
 # generation. Consecutive abstain/empty rounds back off on the
-# ladder below, reset by a scheduled post. Both levers are active
-# only while the budget env is set (>0): at the code default 0 the
-# legacy fixed 60s empty-round backoff is unchanged. State is
+# ladder below, reset by a scheduled post. The cap is finite by
+# construction (config default 48; audit whole-branch A1): a
+# non-positive value reaching here anyway is treated as 48, never
+# unlimited. State is
 # in-memory — a restart starts a fresh count for the window, which
 # can only overshoot the churn budget, never a posting cap.
 _POOL_BACKOFF_LADDER = (60, 180, 300, 600)
@@ -848,11 +849,17 @@ def _roll_pool_window():
         _pool_round_state["consecutive_empty"] = 0
 
 
+def _pool_round_cap() -> int:
+    try:
+        cap = int(MAX_POOL_ROUNDS_PER_DAY)
+    except (TypeError, ValueError):
+        return 48
+    return cap if cap > 0 else 48
+
+
 def _pool_budget_exhausted() -> bool:
-    if not MAX_POOL_ROUNDS_PER_DAY:
-        return False
     _roll_pool_window()
-    return _pool_round_state["rounds"] >= MAX_POOL_ROUNDS_PER_DAY
+    return _pool_round_state["rounds"] >= _pool_round_cap()
 
 
 def _record_pool_round(scheduled: bool):
@@ -865,11 +872,8 @@ def _record_pool_round(scheduled: bool):
 
 
 def _pool_empty_backoff() -> int:
-    """Seconds to wait after an abstain/empty round. Legacy fixed
-    60s while the round budget is off; ladder 60->180->300->600
-    on consecutive empty rounds while it is on (§4.7)."""
-    if not MAX_POOL_ROUNDS_PER_DAY:
-        return _POOL_EMPTY_BACKOFF
+    """Seconds to wait after an abstain/empty round: ladder
+    60->180->300->600 on consecutive empty rounds (§4.7)."""
     step = min(max(_pool_round_state["consecutive_empty"] - 1, 0),
                len(_POOL_BACKOFF_LADDER) - 1)
     return _POOL_BACKOFF_LADDER[step]
@@ -1716,6 +1720,12 @@ def poster_worker():
             
             time.sleep(2)
             
+        except DailyLimitReached:
+            # Limit hit mid-post: park every worker until the
+            # 07:00 WIB reset instead of the poster thread dying
+            # while generation kept spending (audit A8).
+            if check_and_sleep():
+                break
         except Exception as e:
             print(f"  ❌ Poster error: {e}")
             time.sleep(5)

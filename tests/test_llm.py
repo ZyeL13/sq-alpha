@@ -59,6 +59,10 @@ def _reset_coarena_state(monkeypatch, llm):
     monkeypatch.setattr(llm, "_COARENA_EXHAUSTION_LOGGED", {})
     monkeypatch.setattr(llm, "_COARENA_CALL_COUNT", 0)
     monkeypatch.setattr(llm, "_COARENA_CALL_COUNT_DATE", None)
+    import tempfile, os
+    monkeypatch.setattr(
+        llm, "_COARENA_BUDGET_FILE",
+        os.path.join(tempfile.mkdtemp(), "coarena_budget.json"))
     monkeypatch.setattr(llm, "last_call_meta", None)
     monkeypatch.setattr(llm, "_DISABLED_PROVIDERS", set())
     from collections import defaultdict

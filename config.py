@@ -1,9 +1,80 @@
 # config.py — Central configuration
+import math
 import os
+import sys
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 
 load_dotenv()
+
+# Fail-closed env parsing (audit whole-branch A1/A2): a typo'd or
+# ambiguous value must never silently open spend, publish volume, or
+# a feature. Invalid values fall back to the safe value for that
+# knob and warn loudly on stderr; they never parse as "on" or
+# "unlimited" by accident.
+_TRUE_VALUES = ("true", "1", "yes", "on")
+_FALSE_VALUES = ("false", "0", "no", "off", "")
+
+
+def _warn_env(name, raw, fallback):
+    print(f"⚠️ CONFIG|{name}={raw!r} invalid, using {fallback!r}",
+          file=sys.stderr)
+
+
+def _env_bool(name, default=False):
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    value = raw.strip().lower()
+    if value in _TRUE_VALUES:
+        return True
+    if value in _FALSE_VALUES:
+        return False
+    # Ambiguous (e.g. "flase"): fail closed, never on.
+    _warn_env(name, raw, False)
+    return False
+
+
+def _env_int(name, default, *, minimum=None, maximum=None,
+             invalid=None):
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw.strip())
+    except (ValueError, AttributeError):
+        fallback = default if invalid is None else invalid
+        _warn_env(name, raw, fallback)
+        return fallback
+    if minimum is not None and value < minimum:
+        fallback = default if invalid is None else invalid
+        _warn_env(name, raw, fallback)
+        return fallback
+    if maximum is not None and value > maximum:
+        _warn_env(name, raw, maximum)
+        return maximum
+    return value
+
+
+def _env_float(name, default, *, minimum=None, maximum=None):
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    try:
+        value = float(raw.strip())
+    except (ValueError, AttributeError):
+        _warn_env(name, raw, default)
+        return default
+    if not math.isfinite(value):
+        _warn_env(name, raw, default)
+        return default
+    if minimum is not None and value < minimum:
+        _warn_env(name, raw, default)
+        return default
+    if maximum is not None and value > maximum:
+        _warn_env(name, raw, maximum)
+        return maximum
+    return value
 
 # All human-facing times (daily reset, sessions, log dates) are WIB.
 # The code used to call naive datetime.now(), which follows the server's
@@ -29,9 +100,7 @@ INFERWAY_API_KEY   = os.getenv("INFERWAY_API_KEY")
 # and notes never see it. Default off = legacy weight rotation
 # (Luna > Groq). Revert when Coarena returns: set
 # ARTICLE_QWEN4_ENABLED=false in .env + recreate, no redeploy.
-ARTICLE_QWEN4_ENABLED = os.getenv(
-    "ARTICLE_QWEN4_ENABLED", "false").strip().lower() in (
-    "true", "1", "yes", "on")
+ARTICLE_QWEN4_ENABLED = _env_bool("ARTICLE_QWEN4_ENABLED", False)
 
 # ========== PATHS ==========
 BASE_DIR = os.path.dirname(__file__)
@@ -206,73 +275,55 @@ PROCESSOR_WORKERS = 1        # number of processor threads
 # Operator target: max 10/day (Binance API ceiling is 100). Tunable via
 # .env (DAILY_POST_LIMIT=25) for temporary tests; a non-numeric value
 # falls back to the default instead of crashing the import.
-try:
-    DAILY_POST_LIMIT = int(os.getenv("DAILY_POST_LIMIT", "10"))
-except ValueError:
-    DAILY_POST_LIMIT = 10
+DAILY_POST_LIMIT = _env_int("DAILY_POST_LIMIT", 10, minimum=1)
 
 # Step 1 (spec §2.5): abstain when the best pool draft scores below
 # this. Starting value from a single dry-run pool; calibrate from
 # production DRAFT_SCORED lines, record changes in docs/experiments.md.
-try:
-    ABSTAIN_THRESHOLD = float(os.getenv("ABSTAIN_THRESHOLD", "50.0"))
-except ValueError:
-    ABSTAIN_THRESHOLD = 50.0
+ABSTAIN_THRESHOLD = _env_float(
+    "ABSTAIN_THRESHOLD", 50.0, minimum=0.0, maximum=100.0)
 
 # Publish-gap floor (rebuild spec §4.6): minimum seconds between
 # two published posts, enforced poster-side so a backlog can never
 # burst-fire. Default 0 = off (legacy 10s rate limit only);
 # production sets 2100 (35 min, the cadence bucket floor).
-# Non-numeric or negative -> 0.
-try:
-    MIN_PUBLISH_GAP_SECONDS = max(
-        0, int(os.getenv("MIN_PUBLISH_GAP_SECONDS", "0")))
-except ValueError:
-    MIN_PUBLISH_GAP_SECONDS = 0
+# Invalid/negative -> the production floor 2100 (fail closed on
+# cadence); an explicit 0 stays 0 (documented legacy off).
+MIN_PUBLISH_GAP_SECONDS = _env_int(
+    "MIN_PUBLISH_GAP_SECONDS", 0, minimum=0, invalid=2100)
 
 # Pool-round budget (rebuild spec §4.7): max JIT pool rounds per
 # 07:00 WIB reset window, with the abstain backoff ladder
-# (60->180->300->600s) active while the budget is on. Default
-# 0 = unlimited (legacy fixed 60s empty-round backoff);
-# production sets 48. Non-numeric or negative -> 0.
-try:
-    MAX_POOL_ROUNDS_PER_DAY = max(
-        0, int(os.getenv("MAX_POOL_ROUNDS_PER_DAY", "0")))
-except ValueError:
-    MAX_POOL_ROUNDS_PER_DAY = 0
+# (60->180->300->600s) active while the budget is on. Finite
+# default 48 (the production value) so documented config alone
+# bounds paid spend; 0/negative/non-numeric -> 48 with a loud
+# warning, never unlimited (audit whole-branch A1).
+MAX_POOL_ROUNDS_PER_DAY = _env_int(
+    "MAX_POOL_ROUNDS_PER_DAY", 48, minimum=1)
 
 # Step 1 (spec §5.4): max Coarena (Luna) calls sq-alpha makes per UTC
 # day. Call-count cap, not dollars — Luna's per-token price is not
 # published, so usage can't be priced at runtime. 100 = ~2x the
 # expected ~50 calls/day (pool 5 x 10 posts + retries).
-try:
-    COARENA_SQALPHA_DAILY_CALLS = int(os.getenv("COARENA_SQALPHA_DAILY_CALLS", "100"))
-except ValueError:
-    COARENA_SQALPHA_DAILY_CALLS = 100
+COARENA_SQALPHA_DAILY_CALLS = _env_int(
+    "COARENA_SQALPHA_DAILY_CALLS", 100, minimum=1)
 
 # ========== JIT SCHEDULING (draft pool) ==========
 # Kill switch: JIT_SCHEDULING=false restores the pre-JIT processor
 # path exactly (per-token quota check, immediate scheduling, old
 # opening angles). Read at import; a .env change needs a container
 # restart (docker compose up -d, no rebuild).
-JIT_SCHEDULING = os.getenv("JIT_SCHEDULING", "true").strip().lower() not in (
-    "false", "0", "no", "off")
+JIT_SCHEDULING = _env_bool("JIT_SCHEDULING", True)
 # Drafts generated per pool round (1-10). Pool 5 fits the Groq free
 # tier at 10 posts/day; at the temporary 25/day limit use 3. A
 # non-numeric value falls back to the default like DAILY_POST_LIMIT.
-try:
-    DRAFT_POOL_SIZE = int(os.getenv("DRAFT_POOL_SIZE", "5"))
-except ValueError:
-    DRAFT_POOL_SIZE = 5
-DRAFT_POOL_SIZE = max(1, min(10, DRAFT_POOL_SIZE))
+DRAFT_POOL_SIZE = _env_int(
+    "DRAFT_POOL_SIZE", 5, minimum=1, maximum=10)
 # Max scheduled posts waiting ahead (the next post + runway). The
 # processor/collector sleep when the buffer is full instead of
 # churning; scheduling stays chained 51-69 min apart.
-try:
-    SCHEDULE_BUFFER_MAX = int(os.getenv("SCHEDULE_BUFFER_MAX", "3"))
-except ValueError:
-    SCHEDULE_BUFFER_MAX = 3
-SCHEDULE_BUFFER_MAX = max(1, SCHEDULE_BUFFER_MAX)
+SCHEDULE_BUFFER_MAX = _env_int(
+    "SCHEDULE_BUFFER_MAX", 3, minimum=1)
 
 # ========== COINGECKO CONFIG ==========
 COINGECKO_ENABLED = True
@@ -335,10 +386,7 @@ TOKEN_COOLDOWN_OVERRIDES = {
 # hard backstop). Env-able (rebuild spec §4.5: production sets 10,
 # same as the code default); a non-numeric value falls back to 10
 # instead of crashing the import, like DAILY_POST_LIMIT.
-try:
-    DAILY_POST_TARGET = int(os.getenv("DAILY_POST_TARGET", "10"))
-except ValueError:
-    DAILY_POST_TARGET = 10
+DAILY_POST_TARGET = _env_int("DAILY_POST_TARGET", 10, minimum=1)
 
 # ========== V3 (EDITORIAL + VISUAL) SETTINGS ==========
 # Phase 1 (2026-11-12): API plumbing for image posts + long-form
@@ -350,10 +398,8 @@ except ValueError:
 # Env-able (rebuild spec §4.2: production sets 2; code default
 # stays 1 so flag-off behaviour is unchanged). Read at import; a
 # .env change needs a container restart. Non-numeric -> default.
-try:
-    LONGFORM_MAX_PER_DAY = int(os.getenv("LONGFORM_MAX_PER_DAY", "1"))
-except ValueError:
-    LONGFORM_MAX_PER_DAY = 1
+LONGFORM_MAX_PER_DAY = _env_int(
+    "LONGFORM_MAX_PER_DAY", 1, minimum=0)
 IMAGE_MAX_PER_DAY = 3
 # Card style for image posts: "sketchnote" (default, Fase 3
 # notebook-paper card) or "plain" (dark V3 snapshot card).
@@ -414,8 +460,7 @@ ARTICLE_BANNER_STYLE = os.environ.get("ARTICLE_BANNER_STYLE", "AUTO")
 # Set VISUALS_ENABLED=true to restore pre-retirement rendering.
 # Read at import; a .env change needs a container restart
 # (docker compose up -d, no rebuild).
-VISUALS_ENABLED = os.getenv("VISUALS_ENABLED", "false").strip().lower() not in (
-    "false", "0", "no", "off")
+VISUALS_ENABLED = _env_bool("VISUALS_ENABLED", False)
 
 # ========== UNWRITTEN NOTES (short-form) ==========
 # Kill switch: NOTES_ENABLED=true (default false) routes the
@@ -429,8 +474,7 @@ VISUALS_ENABLED = os.getenv("VISUALS_ENABLED", "false").strip().lower() not in (
 # Notes (owner decision 2 Dec 2026, "coba pake style baru").
 # Read at import; a .env change needs a container restart
 # (docker compose up -d, no rebuild).
-NOTES_ENABLED = os.getenv("NOTES_ENABLED", "false").strip().lower() not in (
-    "false", "0", "no", "off")
+NOTES_ENABLED = _env_bool("NOTES_ENABLED", False)
 
 # ========== DEDICATED SHORT POSTS (Zyel storytelling identity) ==========
 # Kill switch: SHORTPOST_ENABLED=true (default true) routes ALL
@@ -447,8 +491,7 @@ NOTES_ENABLED = os.getenv("NOTES_ENABLED", "false").strip().lower() not in (
 # modes still reach the Notes branch). Read at import; a .env
 # change needs a container restart (docker compose up -d, no
 # rebuild).
-SHORTPOST_ENABLED = os.getenv("SHORTPOST_ENABLED", "true").strip().lower() not in (
-    "false", "0", "no", "off")
+SHORTPOST_ENABLED = _env_bool("SHORTPOST_ENABLED", True)
 
 # ========== EXPERIMENT DECOUPLING (root cause, 2 Dec 2026) ==========
 # EXPERIMENT_ACTIVE=true (default false) keeps the experiment
@@ -464,8 +507,7 @@ SHORTPOST_ENABLED = os.getenv("SHORTPOST_ENABLED", "true").strip().lower() not i
 # set EXPERIMENT_ACTIVE=true in the VPS .env. Read at import;
 # a .env change needs a container restart (docker compose up -d,
 # no rebuild).
-EXPERIMENT_ACTIVE = os.getenv("EXPERIMENT_ACTIVE", "false").strip().lower() not in (
-    "false", "0", "no", "off")
+EXPERIMENT_ACTIVE = _env_bool("EXPERIMENT_ACTIVE", False)
 
 # Step 1 experiment variable (spec §1.8): stamped into logs/posts.csv
 # so each row joins to its experiment row in docs/experiments.md.
@@ -494,8 +536,7 @@ ARTICLE_PROMPT_VERSION = "article-v2"
 #   (device/image-family/angle/opening/title-pattern/anchors).
 #   Off = legacy generate-time recording + in-memory history.
 def _rebuild_flag(name):
-    return os.getenv(name, "false").strip().lower() not in (
-        "false", "0", "no", "off", "")
+    return _env_bool(name, False)
 
 
 REBUILD_ANGLES = _rebuild_flag("REBUILD_ANGLES")

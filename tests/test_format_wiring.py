@@ -178,7 +178,10 @@ def test_counter_tolerates_corrupt_file(counter_file, monkeypatch):
 
     with open(fc.FORMAT_COUNTER_FILE, "w") as f:
         f.write("{not json")
-    assert counter_file.get_format_counts() == {"image": 0, "longform": 0}
+    # Corrupt state fails closed (audit A3): caps read exhausted,
+    # never silently reset to zero.
+    counts = counter_file.get_format_counts()
+    assert counts["image"] > 2 and counts["longform"] > 2
 
 
 # ------------------------------------------------------------- prepare_post

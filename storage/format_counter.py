@@ -18,6 +18,7 @@ import threading
 from datetime import datetime, timedelta
 
 from config import FORMAT_COUNTER_FILE, WIB
+from storage.atomic_json import atomic_write_json, valid_count
 from storage.post_counter import RESET_HOUR
 
 _lock = threading.Lock()
@@ -44,11 +45,22 @@ def get_format_counts() -> dict:
     try:
         with open(FORMAT_COUNTER_FILE, "r") as f:
             data = json.load(f)
-        if data.get("reset_key") == _get_today_key():
-            for fmt in _FORMATS:
-                counts[fmt] = int(data.get(fmt, 0) or 0)
     except Exception:
-        pass
+        data = None
+    if not isinstance(data, dict):
+        # Corrupt state fails CLOSED: caps read as exhausted
+        # instead of silently resetting to zero (audit A3).
+        print("  ⚠️ COUNTER_CORRUPT|format_counter unreadable, "
+              "format caps failing closed")
+        return {fmt: 10 ** 9 for fmt in _FORMATS}
+    if data.get("reset_key") == _get_today_key():
+        for fmt in _FORMATS:
+            value = data.get(fmt, 0)
+            if not valid_count(value):
+                print(f"  ⚠️ COUNTER_CORRUPT|{fmt}={value!r}, "
+                      "format caps failing closed")
+                return {f: 10 ** 9 for f in _FORMATS}
+            counts[fmt] = value
     return counts
 
 
@@ -67,6 +79,4 @@ def increment_format_count(fmt: str) -> None:
             "last_updated": datetime.now(WIB).isoformat(),
             **counts,
         }
-        os.makedirs(os.path.dirname(FORMAT_COUNTER_FILE), exist_ok=True)
-        with open(FORMAT_COUNTER_FILE, "w") as f:
-            json.dump(data, f, indent=2)
+        atomic_write_json(FORMAT_COUNTER_FILE, data)

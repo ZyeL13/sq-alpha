@@ -4,6 +4,7 @@ import os
 import time
 from datetime import datetime, timedelta
 from config import POST_COUNTER_FILE, DAILY_POST_LIMIT, WIB
+from storage.atomic_json import atomic_write_json, valid_count
 
 # Reset hour in WIB (GMT+7)
 RESET_HOUR = 7  # jam 7 pagi
@@ -40,16 +41,31 @@ def _get_today_key() -> str:
     return get_reset_window_key()
 
 def get_today_posts() -> int:
+    """Posts counted in the current window. Missing file or a stale
+    reset_key is a fresh window (0). Corrupt state fails CLOSED:
+    the daily limit itself, so can_post() is False and the damage
+    is visible instead of silently resetting the cap (audit A3)."""
     if not os.path.exists(POST_COUNTER_FILE):
         return 0
     try:
         with open(POST_COUNTER_FILE, 'r') as f:
             data = json.load(f)
-            if data.get("reset_key") == _get_today_key():
-                return data.get("square_count", 0)
-    except:
-        pass
-    return 0
+    except Exception:
+        print("  ⚠️ COUNTER_CORRUPT|post_counter unreadable, "
+              "failing closed at daily limit")
+        return DAILY_POST_LIMIT
+    if not isinstance(data, dict):
+        print("  ⚠️ COUNTER_CORRUPT|post_counter not a dict, "
+              "failing closed at daily limit")
+        return DAILY_POST_LIMIT
+    if data.get("reset_key") != _get_today_key():
+        return 0
+    count = data.get("square_count", 0)
+    if not valid_count(count):
+        print(f"  ⚠️ COUNTER_CORRUPT|square_count={count!r}, "
+              "failing closed at daily limit")
+        return DAILY_POST_LIMIT
+    return count
 
 def _read_counter_data() -> dict:
     if not os.path.exists(POST_COUNTER_FILE):
@@ -69,10 +85,20 @@ def get_last_published_at():
     regardless of reset_key: the floor also applies across the
     07:00 WIB reset."""
     value = _read_counter_data().get("last_published_at")
-    try:
-        return float(value) if value is not None else None
-    except (TypeError, ValueError):
+    if value is None:
         return None
+    try:
+        stamp = float(value)
+    except (TypeError, ValueError):
+        stamp = float("nan")
+    if stamp != stamp or stamp in (float("inf"), float("-inf")) \
+            or stamp < 0:
+        # Corrupt stamp: fail closed on cadence — treat the last
+        # publish as now, so the gap floor applies from here.
+        print(f"  ⚠️ COUNTER_CORRUPT|last_published_at={value!r}, "
+              "treating as now")
+        return time.time()
+    return stamp
 
 def increment_post_counter(published_at=None):
     """Count one published post and stamp last_published_at.
@@ -91,9 +117,7 @@ def increment_post_counter(published_at=None):
                               else float(published_at)),
     }
 
-    os.makedirs(os.path.dirname(POST_COUNTER_FILE), exist_ok=True)
-    with open(POST_COUNTER_FILE, 'w') as f:
-        json.dump(data, f, indent=2)
+    atomic_write_json(POST_COUNTER_FILE, data)
 
 def can_post() -> bool:
     return get_today_posts() < DAILY_POST_LIMIT
@@ -119,7 +143,5 @@ def reset_counter():
     last_published_at = get_last_published_at()
     if last_published_at is not None:
         data["last_published_at"] = last_published_at
-    os.makedirs(os.path.dirname(POST_COUNTER_FILE), exist_ok=True)
-    with open(POST_COUNTER_FILE, 'w') as f:
-        json.dump(data, f, indent=2)
+    atomic_write_json(POST_COUNTER_FILE, data)
     print("  🔄 Counter reset to 0")
