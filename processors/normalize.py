@@ -6,7 +6,11 @@ def normalize_token(raw: Dict[str, Any], source: str = None) -> Dict[str, Any]:
     """Normalize token data from any source into unified schema"""
     
     if source == "binance" or raw.get("source") == "binance":
-        return {
+        # Start from raw so collector fields (range_position,
+        # btc_change_24h, news catalyst, ...) survive normalization
+        # instead of being silently dropped and hand-carried by
+        # every caller.
+        return {**raw,
             "symbol": raw["symbol"],
             "full_symbol": raw.get("full_symbol", f"{raw['symbol']}USDT"),
             "price": raw.get("price", 0),
@@ -25,7 +29,7 @@ def normalize_token(raw: Dict[str, Any], source: str = None) -> Dict[str, Any]:
     
     # Placeholder for GeckoTerminal normalization (nanti)
     if source == "gecko" or raw.get("source") == "gecko":
-        return {
+        return {**raw,
             "symbol": raw.get("symbol", "?"),
             "price": raw.get("price", 0),
             "price_change_percent": raw.get("percentChange1h", 0),

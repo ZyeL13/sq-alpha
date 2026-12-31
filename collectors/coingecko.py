@@ -4,7 +4,8 @@ import logging
 from typing import List, Dict, Any, Optional
 from pycoingecko import CoinGeckoAPI
 from config import COINGECKO_CACHE_FILE
-from storage.cache import _load_cache, _save_cache
+from storage.atomic_json import atomic_write_json, load_json_strict
+from storage.state_lock import state_lock
 
 log = logging.getLogger(__name__)
 
@@ -17,6 +18,36 @@ MIN_INTERVAL_SECONDS = 6
 
 _cache: Dict[str, Dict] = {}
 _last_call_time = 0
+_cache_loaded = False
+
+
+def _load_cache():
+    """Load THIS module's cache from COINGECKO_CACHE_FILE.
+
+    Previously imported from storage.cache, whose _load_cache/
+    _save_cache operate on the LLM response cache (different file,
+    different dict): the CoinGecko cache never persisted and every
+    save rewrote the LLM cache file."""
+    global _cache, _cache_loaded
+    _cache_loaded = True
+    try:
+        with state_lock(CACHE_FILE):
+            data = load_json_strict(CACHE_FILE)
+        if isinstance(data, dict):
+            _cache = data
+    except FileNotFoundError:
+        _cache = {}
+    except Exception as e:
+        log.warning(f"CoinGecko cache unreadable, starting empty: {e}")
+        _cache = {}
+
+
+def _save_cache():
+    try:
+        with state_lock(CACHE_FILE):
+            atomic_write_json(CACHE_FILE, _cache)
+    except Exception as e:
+        log.warning(f"CoinGecko cache save failed: {e}")
 
 
 
@@ -24,7 +55,7 @@ _last_call_time = 0
 
 def _get_cached(key: str) -> Optional[Any]:
     """Get cached value if still valid"""
-    if not _cache:
+    if not _cache_loaded:
         _load_cache()
     
     entry = _cache.get(key)
