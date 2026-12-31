@@ -13,6 +13,37 @@ os.makedirs(LOG_DIR, exist_ok=True)
 LOG_FILE = f"{LOG_DIR}/pipeline_{datetime.now(WIB).strftime('%Y%m%d')}.log"
 AUDIT_FILE = f"{LOG_DIR}/audit_{datetime.now(WIB).strftime('%Y%m%d')}.log"  # TAMBAHKAN
 
+class _DailyFileHandler(logging.FileHandler):
+    """FileHandler that rolls to a new dated file at WIB midnight.
+
+    LOG_FILE/AUDIT_FILE were computed once at import, so a process
+    running across midnight kept appending to yesterday's file
+    forever. The date is checked on every emit (cheap string
+    compare) and the stream is reopened when it changes."""
+
+    def __init__(self, prefix):
+        self._prefix = prefix
+        self._date = datetime.now(WIB).strftime('%Y%m%d')
+        super().__init__(self._path(), encoding='utf-8')
+
+    def _path(self):
+        return f"{LOG_DIR}/{self._prefix}_{self._date}.log"
+
+    def emit(self, record):
+        today = datetime.now(WIB).strftime('%Y%m%d')
+        if today != self._date:
+            self.acquire()
+            try:
+                self._date = today
+                if self.stream:
+                    self.stream.close()
+                self.baseFilename = os.path.abspath(self._path())
+                self.stream = self._open()
+            finally:
+                self.release()
+        super().emit(record)
+
+
 # Format log
 LOG_FORMAT = '%(asctime)s | %(levelname)-8s | %(name)s | %(message)s'
 AUDIT_FORMAT = '%(asctime)s | %(message)s'  # Format sederhana untuk audit
@@ -35,7 +66,7 @@ def setup_logging(level=logging.INFO):
     root_logger.setLevel(level)
     
     # Handler untuk file pipeline
-    file_handler = logging.FileHandler(LOG_FILE, encoding='utf-8')
+    file_handler = _DailyFileHandler('pipeline')
     file_handler.setFormatter(logging.Formatter(LOG_FORMAT, DATE_FORMAT))
     root_logger.addHandler(file_handler)
     
@@ -69,7 +100,7 @@ def get_audit_logger():
         _audit_logger.setLevel(logging.INFO)
         
         # Handler untuk file audit terpisah
-        audit_handler = logging.FileHandler(AUDIT_FILE, encoding='utf-8')
+        audit_handler = _DailyFileHandler('audit')
         audit_handler.setFormatter(logging.Formatter(AUDIT_FORMAT, DATE_FORMAT))
         _audit_logger.addHandler(audit_handler)
         

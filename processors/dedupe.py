@@ -47,14 +47,23 @@ def is_similar_hook(hook: str) -> bool:
     global _recent_hooks
     _recent_hooks = [(h, ts) for h, ts in _recent_hooks if now - ts < 6 * 3600]
     
-    # Check similarity
-    for h, ts in _recent_hooks:
-        if h == hook_hash:
-            return True
-    
-    # Add to recent hooks
-    _recent_hooks.append((hook_hash, now))
-    return False
+    # Check only: recording here burned the hook even when the
+    # candidate later abstained/failed and never posted. Hooks are
+    # recorded in mark_posted (the commitment point).
+    return any(h == hook_hash for h, ts in _recent_hooks)
+
+
+def record_hook(hook: str):
+    """Record a hook as used. Called only when a post commits."""
+    if not hook:
+        return
+    hook_hash = hashlib.md5(hook.lower().encode()).hexdigest()[:16]
+    now = time.time()
+    global _recent_hooks
+    _recent_hooks = [(h, ts) for h, ts in _recent_hooks
+                     if now - ts < 6 * 3600]
+    if not any(h == hook_hash for h, ts in _recent_hooks):
+        _recent_hooks.append((hook_hash, now))
 
 
 class TokenMemory:
@@ -100,15 +109,20 @@ class TokenMemory:
         # Update last_post_time (global cooldown)
         self.last_post_time[symbol_upper] = now
         
-        # Update category posting
+        # Update category posting. A publish-time mark_posted(sym,
+        # cat) with defaults must not overwrite the hook/market_cap
+        # recorded at schedule time.
         key = self._make_key(symbol, category)
+        existing = self.posted.get(key, {})
         self.posted[key] = {
             "symbol": symbol,
             "category": category,
-            "hook": hook[:100] if hook else "",
-            "market_cap": market_cap,
+            "hook": hook[:100] if hook else existing.get("hook", ""),
+            "market_cap": market_cap or existing.get("market_cap", 0),
             "timestamp": now
         }
+        if hook:
+            record_hook(hook)
         self._save()
     
     def should_post_today(self) -> bool:
