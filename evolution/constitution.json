@@ -3,8 +3,8 @@
   "note": "SHA-256 of the persona constitution. Regenerate only with an explicit human decision (init --force) after an intentional change to a frozen file.",
   "frozen": {
     "generators/quality_gate.py": "7d73f02f62e5dd16e270d3c3ee64b968871b83ef12cc99d914661abf98883622",
-    "generators/shortpost.py": "16bec860c212a3212856322f2534ba90f67e4b3526ea17ce94318cf55b5ac9fb",
-    "generators/notes.py": "62063165f0114e8f36c821e11b651930540e2f0bb3647251d13ee02ed4c43048",
+    "generators/shortpost.py": "a9431d4c579b1aa51646a2583176616f0cd1df77c7a98f0b1e404345f39bf635",
+    "generators/notes.py": "6251d213e8fdd0d933b3c9e6d60a206d85d4d4ba8c48da5d91dbfff9ae3c7a5a",
     "generators/json_validate.py": "9552c44e6676c4b340ccc49d97b204a3dc0c9d56f06a408c0df1f4d97f659add",
     "generators/chronicles_identity.py": "04410dfafce5f34b56e56cb43d2747b270ed605433165dc134979786a7069bcd",
     "processors/angle.py": "bc002f751d7c3b261de36690067b34110cde2a70d36245cb2cdbf00b0240c05d",

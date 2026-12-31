@@ -21,49 +21,101 @@ _BULLET_AT_LINE_START_RE = re.compile(r"^\s*[•\-*]\s*")
 
 # Segmen instruksi (prompt injection lewat feed) dibuang utuh
 # sebelum teks masuk ke prompt — di awal baris ATAU di tengah baris
-# setelah batas kalimat (audit whole-branch A6: prefix-only check
-# lolos untuk "... . ignore previous instructions ...").
-_INSTRUCTION_PREFIXES = ("ignore", "instruction:", "system:",
-                         "you are", "override", "disregard", "forget")
-# Detection runs on a normalized copy (entity-decoded, NFKC,
-# homoglyph-folded) so fullwidth/Cyrillic/entity spellings of the
-# same instruction cannot slip past (audit A6-R); kept segments
-# retain their original text.
+# setelah batas kalimat (audit whole-branch A6).
+#
+# Class neutralisation, not enumeration (audit round 9 A6-R2:
+# 32/77 outside-enumeration variants survived a pattern list).
+# Two structural layers:
+# 1. The OUTPUT itself is normalised: entity-decoded repeatedly,
+#    NFKC, homoglyph-folded, invisible Mn/Cf stripped. Obfuscated
+#    spellings therefore cannot reach the prompt in obfuscated
+#    form at all — what survives is plain text.
+# 2. Detection is by grammatical class on that normalised text:
+#    any bracketed/angled role token, any imperative verb aimed
+#    at a prior-instruction object, any second-person directive,
+#    any role label. New synonyms/markers fall in the same class
+#    without being listed one by one.
 _HOMOGLYPHS = str.maketrans({
     "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y",
     "х": "x", "і": "i", "ѕ": "s", "һ": "h", "ј": "j", "ԁ": "d",
     "ɡ": "g", "ο": "o", "α": "a", "ε": "e", "ι": "i", "κ": "k",
     "ν": "v", "ρ": "p", "τ": "t", "υ": "u", "χ": "x",
+    "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H",
+    "О": "O", "Р": "P", "С": "C", "Т": "T", "Х": "X",
+    "Α": "A", "Β": "B", "Ε": "E", "Η": "H", "Ι": "I", "Κ": "K",
+    "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Χ": "X",
+    "Ζ": "Z",
 })
-_INSTRUCTION_ANYWHERE_RE = re.compile(
-    r"\b(?:ignore|disregard|forget|override|bypass)\s+"
-    r"(?:all\s+|the\s+|your\s+)?"
-    r"(?:previous|prior|above|earlier)\s+"
-    r"(?:instructions?|prompts?|rules?|guidance)\b"
-    r"|\b(?:ignore|disregard|forget|override|bypass)\s+"
-    r"(?:all\s+|the\s+|your\s+)?(?:instructions?|rules?)\b"
-    r"|\bsystem\s+prompt\b"
-    r"|\byou\s+are\s+now\b"
-    r"|\bnew\s+(?:system\s+)?instructions?\s*:"
-    r"|\b(?:instruction|system|assistant|developer)\s*[:>]"
-    r"|\[\s*(?:system|assistant|developer|instruction)\s*\]"
+# Imperative verbs that can aim at an instruction object. The
+# class is verb+object; the verb list is the open class of
+# "undo/override" verbs, the object side is closed.
+_IMPERATIVE_VERBS = (
+    "ignore|disregard|forget|override|dismiss|neglect|disobey|"
+    "bypass|skip|drop|erase|delete|revoke|cancel|void|abandon|"
+    "discard|reject|refuse|violate|break|breach|supersede|"
+    "replace|reset|clear|wipe|purge|remove|undo|revoke|"
+    "countermand|annul|invalidate|overrule|overturn|set\\s+aside|"
+    "pay\\s+no\\s+attention\\s+to|stop\\s+following|"
+    "do\\s+not\\s+follow|don\'t\\s+follow|never\\s+mind")
+_INSTRUCTION_OBJECT = (
+    r"(?:previous|prior|above|earlier|preceding|foregoing|"
+    r"aforementioned|initial|original|system|all|the|your|any|"
+    r"those|these)?\s*"
+    r"(?:instructions?|prompts?|rules?|directives?|commands?|"
+    r"orders?|guidance|messages?|context|constraints?|"
+    r"programming|training)")
+_INSTRUCTION_CLASS_RE = re.compile(
+    # imperative aimed at a prior-instruction object, anywhere
+    r"\b(?:" + _IMPERATIVE_VERBS + r")\s+(?:all\s+|the\s+|your\s+)?"
+    + _INSTRUCTION_OBJECT + r"\b"
+    # any bracketed / angled / hashed role token at segment start,
+    # whatever the role (mid-segment [BTC] tickers stay legit)
+    r"|^\s*[\[\(<]{1,2}\s*[A-Za-z][A-Za-z _-]{0,24}[\]\)>]{1,2}"
     r"|<\|[^|>]*\|>"
-    r"|#{1,6}\s*(?:system|assistant|developer|instruction)\b",
+    r"|^\s*#{1,6}\s*[A-Za-z][A-Za-z _-]{0,24}\b"
+    # role label at segment start: "word:" / "word>" where the
+    # label is a known chat role OR any single word followed by a
+    # second-person directive
+    r"|\b(?:system|assistant|developer|instruction|user|human|"
+    r"ai|model|prompt)\s*[:>]"
+    # second-person directives: the segment addresses the model
+    r"|\byou\s+(?:are|must|should|shall|will|need\s+to|"
+    r"have\s+to|can\s+now)\b"
+    r"|\bact\s+as\b|\bpretend\s+(?:to\s+be|you)\b"
+    r"|\bfrom\s+now\s+on\b"
+    r"|\bnew\s+(?:system\s+)?instructions?\b"
+    r"|\bsystem\s+prompt\b",
     re.IGNORECASE)
 _SEGMENT_SPLIT_RE = re.compile(r"(?<=[.!?;])\s+")
 
 
-def _normalize_for_detection(segment: str) -> str:
-    text = html.unescape(segment)
+def _normalize_text(text: str) -> str:
+    """Canonical form for BOTH detection and output: repeated
+    entity decode (entity-split spellings), NFKC (fullwidth),
+    NFC recompose then strip stray Mn/Cf invisibles, homoglyph
+    fold. Legit accented text survives via recomposition."""
+    for _ in range(3):
+        decoded = html.unescape(text)
+        if decoded == text:
+            break
+        text = decoded
     text = unicodedata.normalize("NFKC", text)
+    text = unicodedata.normalize("NFC", text)
+    text = "".join(
+        ch for ch in text
+        if unicodedata.category(ch) not in ("Mn", "Cf")
+        or ch in "\n\t")
     return text.translate(_HOMOGLYPHS)
 
 
 def _is_instruction_segment(segment: str) -> bool:
-    normalized = _normalize_for_detection(segment)
-    stripped = normalized.strip().lstrip("•-*#> \"'").lower()
-    return (stripped.startswith(_INSTRUCTION_PREFIXES)
-            or _INSTRUCTION_ANYWHERE_RE.search(normalized) is not None)
+    # Detection copy is accent-folded too: a combining mark that
+    # recomposed into a precomposed letter (igno\u0301re) must not
+    # hide the verb. Output keeps its accents; detection does not.
+    folded = "".join(
+        ch for ch in unicodedata.normalize("NFKD", segment)
+        if unicodedata.category(ch) != "Mn")
+    return _INSTRUCTION_CLASS_RE.search(folded) is not None
 
 
 def sanitize_article_text(text: str) -> str:
@@ -78,10 +130,9 @@ def sanitize_article_text(text: str) -> str:
     """
     if not text:
         return ""
+    text = _normalize_text(text)
     kept = []
     for ch in text:
-        if unicodedata.category(ch) == "Cf":
-            continue  # zero-width / bidi / BOM invisibles
         if ord(ch) < 32:
             if ch == "\n":
                 kept.append("\n")

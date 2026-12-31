@@ -7,7 +7,9 @@ from collections import defaultdict
 from config import (CACHE_DIR, LLM_PROVIDERS, CATEGORY_PREFERRED,
                     COARENA_SQALPHA_DAILY_CALLS)
 from storage.atomic_json import (
-    atomic_write_json, date_key_status, valid_count)
+    atomic_write_json, date_key_status, load_json_strict,
+    valid_count)
+from storage.state_lock import state_lock
 from storage.cache import set as cache_set
 
 try:
@@ -105,14 +107,12 @@ def _load_coarena_state(today: str) -> None:
     closed: count reads as the full cap, so the next attempt is
     blocked instead of the budget silently resetting."""
     global _COARENA_CALL_COUNT, _COARENA_ALLOWANCE_RESET_UTC
-    import json
     import os
     if not os.path.exists(_COARENA_BUDGET_FILE):
         _COARENA_CALL_COUNT = 0
         return
     try:
-        with open(_COARENA_BUDGET_FILE) as f:
-            data = json.load(f)
+        data = load_json_strict(_COARENA_BUDGET_FILE)
     except Exception:
         data = None
     if not isinstance(data, dict):
@@ -141,20 +141,24 @@ def _load_coarena_state(today: str) -> None:
 
 
 def _ensure_coarena_state_loaded() -> None:
-    """Load persisted count/marker before first use after restart,
-    so a persisted 402 marker blocks the first send too (audit
-    round 8 LOW: it used to load only inside the budget check,
-    after provider selection had already picked Luna)."""
+    """Reload persisted count/marker from disk. Called under the
+    state lock on the send path, so parallel processes each see
+    the others' grants instead of each spending a full cap
+    (audit round 9 MP-BUDGET-OVERSHOOT sibling). A persisted 402
+    marker therefore also blocks the first send after restart."""
     global _COARENA_CALL_COUNT_DATE
     today = _utc_today()
-    if _COARENA_CALL_COUNT_DATE != today:
-        _COARENA_CALL_COUNT_DATE = today
-        _load_coarena_state(today)
+    _COARENA_CALL_COUNT_DATE = today
+    _load_coarena_state(today)
 
 
 def _coarena_allowance_exhausted() -> bool:
     """True while the Luna allowance-exhaustion marker is active."""
-    _ensure_coarena_state_loaded()
+    try:
+        with state_lock(_COARENA_BUDGET_FILE):
+            _ensure_coarena_state_loaded()
+    except Exception:
+        pass  # in-memory marker still applies; send path re-locks
     return time.time() < _COARENA_ALLOWANCE_RESET_UTC
 
 
@@ -165,8 +169,18 @@ def _set_coarena_allowance_exhausted(kind: str, log_line: str) -> None:
     cap); each kind logs its line once per UTC day.
     """
     global _COARENA_ALLOWANCE_RESET_UTC
-    _COARENA_ALLOWANCE_RESET_UTC = _next_utc_midnight_epoch()
-    _persist_coarena_state()
+    try:
+        with state_lock(_COARENA_BUDGET_FILE):
+            _ensure_coarena_state_loaded()
+            _COARENA_ALLOWANCE_RESET_UTC = max(
+                _COARENA_ALLOWANCE_RESET_UTC,
+                _next_utc_midnight_epoch())
+            _persist_coarena_state()
+    except Exception as e:
+        # Marker still holds in-memory; persist failure is loud.
+        _COARENA_ALLOWANCE_RESET_UTC = max(
+            _COARENA_ALLOWANCE_RESET_UTC, _next_utc_midnight_epoch())
+        print(f"  ⚠️ COARENA_BUDGET_PERSIST_FAILED|{type(e).__name__}")
     today = _utc_today()
     if _COARENA_EXHAUSTION_LOGGED.get(kind) != today:
         _COARENA_EXHAUSTION_LOGGED[kind] = today
@@ -181,19 +195,30 @@ def _check_coarena_call_budget() -> str | None:
     reached — the caller returns it without sending — else None.
     """
     global _COARENA_CALL_COUNT
-    _ensure_coarena_state_loaded()
-    _COARENA_CALL_COUNT += 1
-    if not _persist_coarena_state():
-        return ("Coarena budget state could not be persisted; "
+    try:
+        return _check_coarena_call_budget_locked()
+    except Exception as e:
+        return (f"Coarena budget lock failed ({type(e).__name__}); "
                 "failing closed instead of sending unaccounted")
-    if _COARENA_CALL_COUNT > COARENA_SQALPHA_DAILY_CALLS:
+
+
+def _check_coarena_call_budget_locked() -> str | None:
+    global _COARENA_CALL_COUNT
+    with state_lock(_COARENA_BUDGET_FILE):
+        _ensure_coarena_state_loaded()
+        _COARENA_CALL_COUNT += 1
+        if not _persist_coarena_state():
+            return ("Coarena budget state could not be persisted; "
+                    "failing closed instead of sending unaccounted")
+        count = _COARENA_CALL_COUNT
+    if count > COARENA_SQALPHA_DAILY_CALLS:
         _set_coarena_allowance_exhausted(
             "call_budget",
             f"  ❌ COARENA_CALL_BUDGET|provider=coarena_luna|"
-            f"calls={_COARENA_CALL_COUNT}|limit={COARENA_SQALPHA_DAILY_CALLS}",
+            f"calls={count}|limit={COARENA_SQALPHA_DAILY_CALLS}",
         )
         return (f"Coarena daily call budget reached "
-                f"({_COARENA_CALL_COUNT}>{COARENA_SQALPHA_DAILY_CALLS} calls)")
+                f"({count}>{COARENA_SQALPHA_DAILY_CALLS} calls)")
     return None
 
 
