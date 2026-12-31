@@ -1,8 +1,30 @@
 # storage/atomic_json.py — crash-safe JSON state writes.
 import json
 import os
+import stat
 import tempfile
 from datetime import datetime
+
+
+def _no_duplicate_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in state file")
+        obj[key] = value
+    return obj
+
+
+def load_json_strict(path):
+    """Parse a state file, or raise. Duplicate keys are corrupt
+    (json.load would silently keep the last), and a non-regular
+    file (FIFO/device) is corrupt instead of a blocking open
+    (audit round 9 LOW: FIFO hang, duplicate-key)."""
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError(f"state path is not a regular file: {path}")
+    with open(path) as f:
+        return json.load(f, object_pairs_hook=_no_duplicate_keys)
 
 
 def atomic_write_json(path, data):
@@ -18,14 +40,13 @@ def atomic_write_json(path, data):
             os.fsync(f.fileno())
         os.replace(tmp, path)
         # Directory fsync so the rename itself survives power loss.
+        # Failure is NOT swallowed (audit round 9 LOW): the caller
+        # must know durability was not achieved and fail closed.
+        dfd = os.open(directory, os.O_DIRECTORY)
         try:
-            dfd = os.open(directory, os.O_DIRECTORY)
-            try:
-                os.fsync(dfd)
-            finally:
-                os.close(dfd)
-        except OSError:
-            pass
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
     except BaseException:
         try:
             os.unlink(tmp)

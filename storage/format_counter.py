@@ -12,17 +12,15 @@
 # and is bounded by DAILY_POST_LIMIT instead. A stale reset_key
 # reads as zero for both formats, so no explicit reset call is
 # needed at the 07:00 rollover.
-import json
 import os
-import threading
 from datetime import datetime, timedelta
 
 from config import FORMAT_COUNTER_FILE, WIB
 from storage.atomic_json import (
-    atomic_write_json, valid_count, window_key_status)
+    atomic_write_json, load_json_strict, valid_count,
+    window_key_status)
 from storage.post_counter import RESET_HOUR
-
-_lock = threading.Lock()
+from storage.state_lock import state_lock
 
 _FORMATS = ("image", "longform")
 
@@ -44,8 +42,7 @@ def get_format_counts() -> dict:
     if not os.path.exists(FORMAT_COUNTER_FILE):
         return counts
     try:
-        with open(FORMAT_COUNTER_FILE, "r") as f:
-            data = json.load(f)
+        data = load_json_strict(FORMAT_COUNTER_FILE)
     except Exception:
         data = None
     if not isinstance(data, dict):
@@ -72,12 +69,12 @@ def get_format_counts() -> dict:
 
 def increment_format_count(fmt: str) -> None:
     """Record one scheduled post of format fmt. No-op for "short"
-    and unknown formats. The lock serialises the read-modify-write
-    across processor threads (today there is one, but the cost of
-    the lock is nil)."""
+    and unknown formats. The cross-process state lock serialises
+    the read-modify-write across threads AND processes (audit
+    round 9); persist failure raises, never swallowed."""
     if fmt not in _FORMATS:
         return
-    with _lock:
+    with state_lock(FORMAT_COUNTER_FILE):
         counts = get_format_counts()
         counts[fmt] += 1
         data = {

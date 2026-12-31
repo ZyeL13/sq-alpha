@@ -12,6 +12,7 @@
 # uploads and returns the processed URL (or None on any failure —
 # the caller falls back to text-only, never blocks a slot).
 import os
+import re
 import time
 
 import requests
@@ -95,6 +96,18 @@ def _poll_image_status(api_key: str, file_ticket: str) -> str:
     raise ValueError(f"Image status poll timed out after {MAX_POLL_ATTEMPTS} attempts (last status={last_status})")
 
 
+def _redact(text) -> str:
+    """Strip credentials/signatures from log text: a requests
+    exception on the presigned PUT carries the full signed URL,
+    query signature included (audit round 9 A7 LOW)."""
+    out = str(text)
+    out = re.sub(r"(https?://[^\s?]+)\?[^\s]*", r"\1?<redacted>", out)
+    out = re.sub(r"(?i)(signature|token|key|secret|credential)=[^&\s]+", r"\1=<redacted>", out)
+    if BINANCE_SQUARE_KEY:
+        out = out.replace(str(BINANCE_SQUARE_KEY), "<redacted>")
+    return out
+
+
 def upload_image(path: str, api_key: str | None = None) -> str | None:
     """Upload one image file to Square. Returns the processed image
     URL, or None on ANY failure (caller falls back to text-only).
@@ -144,5 +157,5 @@ def upload_image(path: str, api_key: str | None = None) -> str | None:
         print(f"  ✅ Square media uploaded: {url[:60]}...")
         return url
     except Exception as e:
-        print(f"  ⚠️ Square media upload failed ({os.path.basename(path)}): {e}")
+        print(f"  ⚠️ Square media upload failed ({os.path.basename(path)}): {_redact(e)}")
         return None

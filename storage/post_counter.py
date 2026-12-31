@@ -1,11 +1,12 @@
 # storage/post_counter.py
-import json
 import os
 import time
 from datetime import datetime, timedelta
 from config import POST_COUNTER_FILE, DAILY_POST_LIMIT, WIB
 from storage.atomic_json import (
-    atomic_write_json, valid_count, window_key_status)
+    atomic_write_json, load_json_strict, valid_count,
+    window_key_status)
+from storage.state_lock import state_lock
 
 # Reset hour in WIB (GMT+7)
 RESET_HOUR = 7  # jam 7 pagi
@@ -49,8 +50,7 @@ def get_today_posts() -> int:
     if not os.path.exists(POST_COUNTER_FILE):
         return 0
     try:
-        with open(POST_COUNTER_FILE, 'r') as f:
-            data = json.load(f)
+        data = load_json_strict(POST_COUNTER_FILE)
     except Exception:
         print("  ⚠️ COUNTER_CORRUPT|post_counter unreadable, "
               "failing closed at daily limit")
@@ -71,14 +71,17 @@ def get_today_posts() -> int:
         return DAILY_POST_LIMIT
     if status == "stale":
         return 0
+    if data.get("limit_marked") is True:
+        # Server-side limit mark (220009): survives stale
+        # increments/releases, which must never erase it (A8-R2).
+        return max(count, DAILY_POST_LIMIT)
     return count
 
 def _read_counter_data() -> dict:
     if not os.path.exists(POST_COUNTER_FILE):
         return {}
     try:
-        with open(POST_COUNTER_FILE, 'r') as f:
-            data = json.load(f)
+        data = load_json_strict(POST_COUNTER_FILE)
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}
@@ -110,24 +113,94 @@ def get_last_published_at():
         return time.time()
     return stamp
 
+def _write_counter(count, limit_marked=False, published_at=None):
+    """Persist counter state. Caller holds the state lock.
+    Persist failure raises: a swallowed failure re-grants the
+    slot on restart (audit round 9 post-counter)."""
+    data = {
+        "reset_key": _get_today_key(),
+        "square_count": count,
+        "limit_marked": bool(limit_marked),
+        "last_updated": datetime.now(WIB).isoformat(),
+    }
+    stamp = (float(published_at) if published_at is not None
+             else get_last_published_at())
+    if stamp is not None:
+        data["last_published_at"] = stamp
+    atomic_write_json(POST_COUNTER_FILE, data)
+
+
+def _limit_marked() -> bool:
+    data = _read_counter_data()
+    return (window_key_status(data.get("reset_key"),
+                               _get_today_key()) == "current"
+            and data.get("limit_marked") is True)
+
+
 def increment_post_counter(published_at=None):
     """Count one published post and stamp last_published_at.
 
-    Called by schedulers/poster.py on Square success — that is
-    the POSTED moment §4.6 persists. `published_at` (epoch
-    seconds) defaults to now and exists for tests."""
-    today_key = _get_today_key()
-    current = get_today_posts()
+    Legacy direct increment (tests, non-reserving callers). The
+    read-modify-write runs under the cross-process state lock so
+    parallel increments conserve exactly, and a limit mark is
+    preserved, never erased by a stale increment (A8-R2)."""
+    with state_lock(POST_COUNTER_FILE):
+        current = get_today_posts()
+        _write_counter(current + 1, _limit_marked(),
+                       published_at=(time.time()
+                                     if published_at is None
+                                     else published_at))
 
-    data = {
-        "reset_key": today_key,
-        "square_count": current + 1,
-        "last_updated": datetime.now(WIB).isoformat(),
-        "last_published_at": (time.time() if published_at is None
-                              else float(published_at)),
-    }
 
-    atomic_write_json(POST_COUNTER_FILE, data)
+def try_reserve_post_slot() -> bool:
+    """Atomically claim one daily slot BEFORE publishing.
+
+    Parallel publishers (threads or processes) cannot exceed
+    DAILY_POST_LIMIT: the count, reservations included, is
+    incremented under the state lock before any publish attempt.
+    Confirm on success, release on failure. Persist/lock failure
+    fails closed (False: do not publish)."""
+    try:
+        with state_lock(POST_COUNTER_FILE):
+            current = get_today_posts()
+            if current >= DAILY_POST_LIMIT:
+                return False
+            _write_counter(current + 1, _limit_marked())
+            return True
+    except Exception as e:
+        print(f"  ⚠️ POST_COUNTER_RESERVE_FAILED|"
+              f"{type(e).__name__}, failing closed")
+        return False
+
+
+def confirm_reserved_post(published_at=None) -> None:
+    """Stamp last_published_at for a reserved slot that published.
+    The count was already taken at reservation. Best-effort: the
+    slot accounting itself is already persisted."""
+    try:
+        with state_lock(POST_COUNTER_FILE):
+            _write_counter(get_today_posts(), _limit_marked(),
+                           published_at=(time.time()
+                                         if published_at is None
+                                         else published_at))
+    except Exception as e:
+        print(f"  ⚠️ POST_COUNTER_CONFIRM_FAILED|{type(e).__name__}")
+
+
+def release_post_slot() -> None:
+    """Give back a reserved slot whose publish failed. Never
+    erases a limit mark: while marked, the count stays at the
+    limit (A8-R2 stale-increment class)."""
+    try:
+        with state_lock(POST_COUNTER_FILE):
+            if _limit_marked():
+                _write_counter(max(get_today_posts(),
+                                   DAILY_POST_LIMIT), True)
+                return
+            _write_counter(max(0, get_today_posts() - 1), False)
+    except Exception as e:
+        print(f"  ⚠️ POST_COUNTER_RELEASE_FAILED|{type(e).__name__}")
+
 
 def can_post() -> bool:
     return get_today_posts() < DAILY_POST_LIMIT
@@ -141,19 +214,11 @@ def get_seconds_until_reset() -> int:
     return int((reset - now).total_seconds())
 
 def reset_counter():
-    """Force reset counter to zero (called after sleep)"""
-    today_key = _get_today_key()
-    data = {
-        "reset_key": today_key,
-        "square_count": 0,
-        "last_updated": datetime.now(WIB).isoformat()
-    }
-    # The publish-gap floor (§4.6) spans the reset: keep the last
-    # publish stamp instead of wiping it with the count.
-    last_published_at = get_last_published_at()
-    if last_published_at is not None:
-        data["last_published_at"] = last_published_at
-    atomic_write_json(POST_COUNTER_FILE, data)
+    """Force reset counter to zero (called after sleep). The
+    publish-gap floor (§4.6) spans the reset: _write_counter
+    keeps the last publish stamp."""
+    with state_lock(POST_COUNTER_FILE):
+        _write_counter(0, False)
     print("  🔄 Counter reset to 0")
 
 
@@ -162,12 +227,6 @@ def mark_daily_limit_reached():
     220009): local count may lag the server, but the limit is real,
     so can_post() goes False everywhere and check_and_sleep parks
     the generator too (audit A8-R). Preserves last_published_at."""
-    data = {
-        "reset_key": _get_today_key(),
-        "square_count": DAILY_POST_LIMIT,
-        "last_updated": datetime.now(WIB).isoformat(),
-    }
-    last_published_at = get_last_published_at()
-    if last_published_at is not None:
-        data["last_published_at"] = last_published_at
-    atomic_write_json(POST_COUNTER_FILE, data)
+    with state_lock(POST_COUNTER_FILE):
+        _write_counter(max(get_today_posts(), DAILY_POST_LIMIT),
+                       True)
