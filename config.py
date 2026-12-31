@@ -255,23 +255,29 @@ LLM_PROVIDERS = {
     },
     # Adaption Labs qwen4-35b-a3b — primary while credits last
     # (zyel, 31 Dec 2026), behind ADAPTION_QWEN4_ENABLED.
-    # Reasoning model: reasoning_content arrives separately and
-    # reasoning tokens count inside completion_tokens (live
-    # probe 31 Dec: 28 reasoning / 31 completion on a trivial
-    # reply; 10-case test avg ~171 reasoning, max 369, latency
-    # ~2.7s). Shorts pass 2000 max_tokens per call and articles
-    # 6000, so reasoning cannot starve content at those budgets;
-    # the 2000 default here covers any other explicit caller.
+    # Reasoning MUST stay off: with the long production prompt
+    # reasoning ate the WHOLE budget (31 Dec live: 11 of 14
+    # rounds finish_reason=length, reasoning_tokens =
+    # 2000/4000/6000 = full max_tokens, empty content; the
+    # short-prompt test avg ~171 hid this). reasoning_effort
+    # "none" is supported (live probe 31 Dec: reasoning 0,
+    # latency 1.59s, format compliant; chat_template_kwargs
+    # is a 400 on this API). Shorts pass 2000 max_tokens per
+    # call and articles 6000/4000 — ceilings, content stops
+    # naturally with reasoning off; the 800 default here
+    # covers any other explicit caller. Timeout 180 covers
+    # long article generations; only 1 of 14 rounds timed out.
     # enabled stays False ON PURPOSE: explicit lists only.
     "adaption_qwen4": {
         "api_key": ADAPTION_API_KEY,
         "api_url": "https://api.prod.adaptionlabs.ai/api/v1/chat/completions",
         "model": "qwen4-35b-a3b",
-        "max_tokens": 2000,
+        "reasoning_effort": "none",
+        "max_tokens": 800,
         "temperature": 0.7,
         "top_p": 0.9,
         "requests_per_minute": 10,
-        "timeout": 120,
+        "timeout": 180,
         "enabled": False,
         "weight": 9,
     },
