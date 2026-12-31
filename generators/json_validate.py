@@ -207,6 +207,8 @@ _LIMIT_TOPIC_RE = re.compile(
     r"catalysts?|forecasts?|prov\w*)\b")
 _CAUSAL_RE = re.compile(
     r"caused by|driven by|triggered by|sparked by|on news of|"
+    r"fueled by|fuelled by|due to|thanks to|on the back of|"
+    r"didorong oleh|disebabkan|gara-gara|soalnya|berkat|"
     r"amid\b.*\b(?:announcement|launch|hack|exploit)\b",
     re.IGNORECASE)
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")

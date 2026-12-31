@@ -112,6 +112,7 @@ except ImportError:  # pragma: no cover - non-Unix platforms
 
 import llm
 from config import (
+    ADAPTION_QWEN4_ENABLED,
     CACHE_DIR,
     REBUILD_ANGLES,
     REBUILD_SCORING,
@@ -122,6 +123,7 @@ from generators.content_brain import shortpost_brain_block as \
     _shortpost_brain_block
 from generators.notes import insert_ticker
 from generators.quality_gate import (
+    find_causal_claim,
     find_slop_issue,
     has_editorial_violation,
     is_reasoning_leak,
@@ -260,6 +262,20 @@ EM_DASH = "—"
 # DeepSeek's config entry stays enabled: False so the rotation
 # never picks it.
 SHORTPOST_PROVIDER_ORDER = ["deepseek", "coarena_luna", "groq"]
+# Adaption Qwen4 primary (zyel, 31 Dec 2026): while credits
+# last and ADAPTION_QWEN4_ENABLED is on, Adaption leads, Luna
+# is the fallback, and the existing DeepSeek > Groq tail stays
+# behind them. Flag off returns the legacy order exactly, so
+# rollback is one flag flip. Read through this function (not a
+# module constant) so the flag is the single switch.
+ADAPTION_SHORTPOST_PROVIDER_ORDER = [
+    "adaption_qwen4", "coarena_luna", "deepseek", "groq"]
+
+
+def shortpost_provider_order():
+    if ADAPTION_QWEN4_ENABLED:
+        return list(ADAPTION_SHORTPOST_PROVIDER_ORDER)
+    return list(SHORTPOST_PROVIDER_ORDER)
 
 # Attempts per short post (1 initial + 2 retries). Raised from 2
 # on 4 Dec 2026: the device ledger made attempt-1 rejection a
@@ -1011,6 +1027,14 @@ def validate_shortpost(post, symbol, token=None, snapshot=None,
     slop = find_slop_issue(text)
     if slop:
         return False, f"slop_violation:{slop}"
+    # Causal-claim gate (31 Dec 2026): an invented cause
+    # re-rolls here, in the generation path, for every
+    # provider. A catalyst named in the snapshot supports the
+    # claim and turns the gate off (article gate 2 pattern).
+    causal = find_causal_claim(
+        text, catalyst=bool((token or {}).get("news_catalyst")))
+    if causal:
+        return False, f"causal_claim:{causal}"
     # Polish gates (8 Dec 2026), last: a draft must be clean on
     # content first — an invented number or a banned phrase is
     # the more serious failure and its hint fires first. The em
@@ -1101,6 +1125,11 @@ def _retry_hint(failure_note: str, angle=None) -> str:
         return ("That phrasing reads as generic AI filler. Rewrite "
                 "in plain, specific words drawn from this token's "
                 "own data; keep the fact and the image.")
+    if failure_note.startswith("causal_claim"):
+        return ("That draft claimed a cause the DATA does not "
+                "name. Rewrite stating only what the data shows; "
+                "leave the reason unsaid, implied by the image, "
+                "never explained.")
     if failure_note.startswith("anchor_banned"):
         cls = failure_note.split(":", 1)[1]
         return (f"The phrase family '{cls}' is worn out in "
@@ -1280,7 +1309,7 @@ def generate_shortpost(token, category, scores, snapshot=None,
                            # then Luna, then Groq. Articles never
                            # see this list.
                            providers=(providers if providers is not None
-                                      else SHORTPOST_PROVIDER_ORDER),
+                                      else shortpost_provider_order()),
                            thinking="disabled")
         if not content or not isinstance(content, str):
             audit_logger.warning(f"GENERATE_FAILED_SHORTPOST|{symbol}|"

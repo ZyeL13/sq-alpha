@@ -94,6 +94,7 @@ DEEPSEEK_API_KEY   = os.getenv("DEEPSEEK_API_KEY")
 NVIDIA_NIM_API_KEY = os.getenv("NVIDIA_NIM_API_KEY")
 COARENA_API_KEY    = os.getenv("COARENA_API_KEY")
 INFERWAY_API_KEY   = os.getenv("INFERWAY_API_KEY")
+ADAPTION_API_KEY   = os.getenv("ADAPTION_API_KEY")
 
 # Temporary article provider switch (zyel, 16 Dec 2026): while
 # Coarena (Luna) is in 503 maintenance, articles try Inferway
@@ -103,6 +104,16 @@ INFERWAY_API_KEY   = os.getenv("INFERWAY_API_KEY")
 # (Luna > Groq). Revert when Coarena returns: set
 # ARTICLE_QWEN4_ENABLED=false in .env + recreate, no redeploy.
 ARTICLE_QWEN4_ENABLED = _env_bool("ARTICLE_QWEN4_ENABLED", False)
+
+# Adaption Labs Qwen4 primary switch (zyel, 31 Dec 2026): while
+# credits last, qwen4-35b-a3b is the FIRST provider for short
+# posts and articles, Luna second, the existing chain behind
+# them. Explicit provider lists only (enabled: False entry, the
+# DeepSeek pattern), so notes/rotation never pick it. Default
+# off = behaviour exactly as before; rollback is flag off +
+# recreate. The key is entered by zyel into the VPS .env
+# directly, never via chat; no key = provider skipped cleanly.
+ADAPTION_QWEN4_ENABLED = _env_bool("ADAPTION_QWEN4_ENABLED", False)
 
 # ========== PATHS ==========
 BASE_DIR = os.path.dirname(__file__)
@@ -241,6 +252,28 @@ LLM_PROVIDERS = {
         "timeout": 180,
         "enabled": False,
         "weight": 8,
+    },
+    # Adaption Labs qwen4-35b-a3b — primary while credits last
+    # (zyel, 31 Dec 2026), behind ADAPTION_QWEN4_ENABLED.
+    # Reasoning model: reasoning_content arrives separately and
+    # reasoning tokens count inside completion_tokens (live
+    # probe 31 Dec: 28 reasoning / 31 completion on a trivial
+    # reply; 10-case test avg ~171 reasoning, max 369, latency
+    # ~2.7s). Shorts pass 2000 max_tokens per call and articles
+    # 6000, so reasoning cannot starve content at those budgets;
+    # the 2000 default here covers any other explicit caller.
+    # enabled stays False ON PURPOSE: explicit lists only.
+    "adaption_qwen4": {
+        "api_key": ADAPTION_API_KEY,
+        "api_url": "https://api.prod.adaptionlabs.ai/api/v1/chat/completions",
+        "model": "qwen4-35b-a3b",
+        "max_tokens": 2000,
+        "temperature": 0.7,
+        "top_p": 0.9,
+        "requests_per_minute": 10,
+        "timeout": 120,
+        "enabled": False,
+        "weight": 9,
     },
     # NVIDIA NIM free tier (nvapi- key, no card).
     # meta/llama-3.3-70b-instruct retired 2026-08-26 (HTTP 410 Gone).
