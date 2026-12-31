@@ -6,7 +6,8 @@ import logging
 from collections import defaultdict
 from config import (CACHE_DIR, LLM_PROVIDERS, CATEGORY_PREFERRED,
                     COARENA_SQALPHA_DAILY_CALLS)
-from storage.atomic_json import atomic_write_json, valid_count
+from storage.atomic_json import (
+    atomic_write_json, date_key_status, valid_count)
 from storage.cache import set as cache_set
 
 try:
@@ -83,15 +84,20 @@ def _next_utc_midnight_epoch() -> float:
     return midnight.timestamp() + 86400
 
 
-def _persist_coarena_state() -> None:
+def _persist_coarena_state() -> bool:
+    """Persist budget state; False on failure. Callers on the send
+    path fail closed on False — an unpersisted count would be
+    re-granted by a restart (audit round 8 LOW)."""
     try:
         atomic_write_json(_COARENA_BUDGET_FILE, {
             "date": _COARENA_CALL_COUNT_DATE,
             "count": _COARENA_CALL_COUNT,
             "allowance_reset_utc": _COARENA_ALLOWANCE_RESET_UTC,
         })
+        return True
     except Exception as e:
         print(f"  ⚠️ COARENA_BUDGET_PERSIST_FAILED|{type(e).__name__}")
+        return False
 
 
 def _load_coarena_state(today: str) -> None:
@@ -114,24 +120,41 @@ def _load_coarena_state(today: str) -> None:
               "failing closed at cap")
         _COARENA_CALL_COUNT = COARENA_SQALPHA_DAILY_CALLS
         return
-    if data.get("date") == today:
-        count = data.get("count", 0)
-        if valid_count(count):
-            _COARENA_CALL_COUNT = count
-        else:
-            print(f"  ⚠️ COUNTER_CORRUPT|coarena count={count!r}, "
-                  "failing closed at cap")
-            _COARENA_CALL_COUNT = COARENA_SQALPHA_DAILY_CALLS
+    status = date_key_status(data.get("date"), today)
+    count = data.get("count")
+    if status == "corrupt" or not valid_count(count):
+        # Missing/garbage/future date or missing count is corrupt
+        # state, not a fresh day (audit A3/A4-R).
+        print(f"  ⚠️ COUNTER_CORRUPT|coarena date="
+              f"{data.get('date')!r} count={count!r}, "
+              "failing closed at cap")
+        _COARENA_CALL_COUNT = COARENA_SQALPHA_DAILY_CALLS
+    elif status == "current":
+        _COARENA_CALL_COUNT = count
     else:
         _COARENA_CALL_COUNT = 0
     reset = data.get("allowance_reset_utc")
-    if isinstance(reset, (int, float)) and reset == reset:
+    if isinstance(reset, (int, float)) \
+            and not isinstance(reset, bool) and reset == reset:
         _COARENA_ALLOWANCE_RESET_UTC = max(
             _COARENA_ALLOWANCE_RESET_UTC, float(reset))
 
 
+def _ensure_coarena_state_loaded() -> None:
+    """Load persisted count/marker before first use after restart,
+    so a persisted 402 marker blocks the first send too (audit
+    round 8 LOW: it used to load only inside the budget check,
+    after provider selection had already picked Luna)."""
+    global _COARENA_CALL_COUNT_DATE
+    today = _utc_today()
+    if _COARENA_CALL_COUNT_DATE != today:
+        _COARENA_CALL_COUNT_DATE = today
+        _load_coarena_state(today)
+
+
 def _coarena_allowance_exhausted() -> bool:
     """True while the Luna allowance-exhaustion marker is active."""
+    _ensure_coarena_state_loaded()
     return time.time() < _COARENA_ALLOWANCE_RESET_UTC
 
 
@@ -157,13 +180,12 @@ def _check_coarena_call_budget() -> str | None:
     before sending. Returns an error string when the cap is
     reached — the caller returns it without sending — else None.
     """
-    global _COARENA_CALL_COUNT, _COARENA_CALL_COUNT_DATE
-    today = _utc_today()
-    if _COARENA_CALL_COUNT_DATE != today:
-        _COARENA_CALL_COUNT_DATE = today
-        _load_coarena_state(today)
+    global _COARENA_CALL_COUNT
+    _ensure_coarena_state_loaded()
     _COARENA_CALL_COUNT += 1
-    _persist_coarena_state()
+    if not _persist_coarena_state():
+        return ("Coarena budget state could not be persisted; "
+                "failing closed instead of sending unaccounted")
     if _COARENA_CALL_COUNT > COARENA_SQALPHA_DAILY_CALLS:
         _set_coarena_allowance_exhausted(
             "call_budget",
