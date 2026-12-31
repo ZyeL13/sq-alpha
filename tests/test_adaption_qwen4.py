@@ -27,9 +27,14 @@ def test_provider_entry_shape():
     # DeepSeek pattern: explicit lists only, never rotation.
     assert cfg["enabled"] is False
     assert "adaption_qwen4" not in llm._get_providers_by_priority()
-    # Reasoning tokens count inside completion_tokens (probe
-    # 31 Dec); the default budget must leave room for content.
-    assert cfg["max_tokens"] >= 2000
+    # Reasoning off is load-bearing: live 31 Dec it ate the
+    # whole max_tokens on production prompts (empty content,
+    # finish_reason=length). reasoning_effort "none" verified
+    # live (reasoning 0); payload builder forwards cfg extras.
+    assert cfg["reasoning_effort"] == "none"
+    payload = llm.build_payload("adaption_qwen4", cfg, "u", "s")
+    assert payload["reasoning_effort"] == "none"
+    assert cfg["timeout"] >= 180
     assert config.ADAPTION_QWEN4_ENABLED is False
 
 
