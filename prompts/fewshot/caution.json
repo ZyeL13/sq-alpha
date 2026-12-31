@@ -1,1 +1,26 @@
-{"bad":[{"post":"$PRISM is about to explode and smart money is positioning for the next leg up. Hidden accumulation is building under the surface while the price grinds toward the top of its range. The tape says this breakout is only getting started, and the volume will follow once the move begins. This is the kind of setup that rewards those who spot it early.","why":"Hype and forbidden phrases: 'smart money', 'hidden accumulation', 'under the surface', 'the tape says'."},{"post":"$PRISM is pushing toward the top of its range on strong volume, so buy now before it breaks out. The token is gaining momentum, the setup looks ready, and waiting means chasing a higher price later. Get in while it is still near $4.92 and let the breakout carry the position. This entry will not stay cheap for long.","why":"Explicit buy advice: tells readers to buy now before the breakout."}],"good":[{"post":"$PRISM sits at $4.92, near the top of its 24-hour range, after gaining 13.8% on $58.6M volume, about 2.9x the $20.2M average. The move ran ahead of participation in the final hours, and volume faded even as price pushed higher. A stretched setup like this can keep running, but the tape is showing less conviction at the top than at the start. The range edge is where the move gets harder to read.","why":"Caution: price near the range top while volume faded late in the move."},{"post":"$COBALT climbed 9.7% to $2.61, yet volume fell to $7.4M, below the $11.8M average, and the token now trades within 2% of its 24-hour high. Price pushed up while participation thinned, which is a combination worth noting rather than celebrating. The move may continue, but the evidence behind it is getting lighter. A thin push near the top of the range deserves caution, not excitement.","why":"Caution: price up 9.7% on thinning volume near the range high."},{"post":"$JASPER gained 15.2% in two sessions, trading $73.1M against a $28.4M average, and now sits 4% below its 24-hour high of $1.86. The pace of the move has outrun the volume supporting it, and the last session closed well off its peak. Stretched moves can stretch further, but the tape is starting to show the strain. The setup looks tired at these levels, even if the price itself has not turned yet.","why":"Caution: a 15.2% two-session move outrunning its volume, closing off the peak."}]}
+{
+ "good": [
+  {
+   "post": "$PRISM gained 13.8% and sits near the top of its 24-hour range, but volume faded through the final hours even as price pushed higher. a stretched move can stretch further, and sometimes does. the part worth noting is how much lighter the evidence got near the top.",
+   "why": "Caution: price up, participation thinning, no reversal call."
+  },
+  {
+   "post": "$COBALT climbed 9.7% while volume fell below its recent average, leaving the token near its range high on thinning participation. that combination has carried moves before and ended them before. the chart shows the altitude, not how much fuel is left.",
+   "why": "Caution: two-way reading, image from altitude relation."
+  },
+  {
+   "post": "$JASPER gained 15.2% across two sessions and closed well off its peak, with the pace of the move running ahead of its volume. tired is not the same as finished, and stretched setups have embarrassed cautious reads before. still, the strain is visible in the print.",
+   "why": "Caution without prediction; strain observed, outcome open."
+  }
+ ],
+ "bad": [
+  {
+   "post": "$PRISM is about to explode and smart money is positioning for the next leg up. hidden accumulation is building under the surface while price grinds toward the top of its range. the tape says this breakout is only getting started. early spotters will be rewarded when volume follows.",
+   "why": "Hype and forbidden phrases: smart money, hidden accumulation, the tape says."
+  },
+  {
+   "post": "$PRISM is pushing toward the top of its range on strong volume, so buy now before it breaks out. momentum is building, the setup looks ready, and waiting means chasing a higher price later. get in while it is still near the highs. this entry will not stay available for long.",
+   "why": "Explicit buy advice at the range top."
+  }
+ ]
+}
