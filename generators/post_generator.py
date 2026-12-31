@@ -18,7 +18,7 @@ from prompts.styles import (
     select_post_format_with_reason,
     verb_for_change,
 )
-from config import (ARTICLE_QWEN4_ENABLED,
+from config import (ADAPTION_QWEN4_ENABLED, ARTICLE_QWEN4_ENABLED,
                     LONGFORM_MAX_TOKENS, LONGFORM_REPAIR_MAX_TOKENS,
                     LONGFORM_TARGET_WORDS, NOTES_ENABLED, PROMPT_VERSION,
                     REBUILD_SCORING, REBUILD_SIMILARITY,
@@ -1621,6 +1621,26 @@ def _is_structural_failfast(failures, article=None):
     return len(_missing_section_keys(failures)) >= 2
 
 
+def _article_provider_order():
+    """Article try-list by flag (31 Dec 2026).
+
+    Adaption Qwen4 primary while credits last: Adaption first,
+    Luna fallback, then the Inferway Qwen4 leg when its own
+    flag is on, then Groq. Adaption off + Inferway on is the
+    17 Dec chain exactly; both off is None = legacy weight
+    rotation, byte-identical to before either flag existed.
+    """
+    if ADAPTION_QWEN4_ENABLED:
+        order = ["adaption_qwen4", "coarena_luna"]
+        if ARTICLE_QWEN4_ENABLED:
+            order.append("inferway_qwen4")
+        order.append("groq")
+        return order
+    if ARTICLE_QWEN4_ENABLED:
+        return ["inferway_qwen4", "coarena_luna", "groq"]
+    return None
+
+
 def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, float],
                       snapshot=None, justification=None,
                       memory: "str | None" = None,
@@ -1726,11 +1746,9 @@ def generate_longform(token: Dict[str, Any], category: str, scores: Dict[str, fl
                            # flag off = legacy weight rotation.
                            # Repair budget doubles while on: Qwen4
                            # reasoning eats the 2000 repair budget.
-                           providers=(["inferway_qwen4",
-                                       "coarena_luna", "groq"]
-                                      if ARTICLE_QWEN4_ENABLED
-                                      else None),
-                           max_tokens=((4000 if ARTICLE_QWEN4_ENABLED
+                           providers=(_article_provider_order()),
+                           max_tokens=((4000 if (ARTICLE_QWEN4_ENABLED
+                                                 or ADAPTION_QWEN4_ENABLED)
                                         else LONGFORM_REPAIR_MAX_TOKENS)
                                        if is_repair
                                        else LONGFORM_MAX_TOKENS),

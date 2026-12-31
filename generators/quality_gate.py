@@ -290,6 +290,64 @@ def find_slop_issue(content: str) -> str | None:
     return None
 
 
+# Causal-claim gate (31 Dec 2026): tersirat means never invent a
+# cause the snapshot does not name. Strong attribution phrases
+# always count; bare "because"/"karena" only when the clause
+# after them names a market actor/event (an abstract "because
+# the size is also the risk" is voice, not a causal claim about
+# the move). A negated marker ("not because", "bukan karena")
+# is the tersirat move itself and passes. With a named catalyst
+# in the snapshot the claim is supported and the gate is off,
+# mirroring article gate 2 (causal_claim_without_catalyst).
+_CAUSAL_STRONG = (
+    "driven by", "caused by", "triggered by", "sparked by",
+    "fueled by", "fuelled by", "due to", "thanks to",
+    "on the back of", "on news of",
+    "didorong oleh", "disebabkan oleh", "disebabkan",
+    "gara-gara", "soalnya", "berkat", "jadi ada",
+)
+_CAUSAL_WEAK = ("because", "karena")
+_CAUSAL_ACTORS = (
+    "buyer", "buyers", "seller", "sellers", "whale", "whales",
+    "etf", "inflow", "inflows", "outflow", "outflows", "news",
+    "listing", "hack", "exploit", "rally", "profit-taking",
+    "profit taking", "liquidity", "demand", "accumulation",
+    "distribution", "liquidation", "liquidations", "shorts",
+    "longs", "institutions", "institutional", "retail",
+    "pembeli", "penjual", "berita", "kabar",
+)
+_CAUSAL_NEGATORS = (
+    "not", "no", "never", "without", "bukan", "tidak",
+    "nggak", "gak", "tanpa",
+)
+
+
+def find_causal_claim(content: str,
+                      catalyst: bool = False) -> str | None:
+    """Return the unsupported causal phrase, or None when clean.
+
+    `catalyst` says the snapshot named one; a causal claim
+    pointing at a named catalyst is supported, not invented.
+    """
+    if not content or catalyst:
+        return None
+    lowered = content.lower().replace("\u2019", "'")
+    for phrase in _CAUSAL_STRONG + _CAUSAL_WEAK:
+        for m in re.finditer(rf"\b{re.escape(phrase)}\b", lowered):
+            before = lowered[:m.start()].split()[-4:]
+            if any(w.strip(".,;:!?") in _CAUSAL_NEGATORS
+                   for w in before):
+                continue
+            if phrase in _CAUSAL_WEAK:
+                after = " ".join(
+                    lowered[m.end():].split()[:8])
+                if not any(re.search(rf"\b{re.escape(a)}\b", after)
+                           for a in _CAUSAL_ACTORS):
+                    continue
+            return phrase
+    return None
+
+
 def has_double_symbol(content: str, symbol: str) -> bool:
     """Check if symbol appears more than twice"""
     if not content or not symbol:
@@ -470,6 +528,10 @@ def validate_post(content: str, symbol: str = None) -> tuple[bool, str]:
     slop = find_slop_issue(content)
     if slop:
         return False, f"Slop violation: {slop}"
+
+    causal = find_causal_claim(content)
+    if causal:
+        return False, f"Causal claim: {causal}"
 
     if len(content) < 100:
         return False, "Content too short"

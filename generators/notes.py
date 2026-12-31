@@ -43,6 +43,7 @@ import re
 import llm
 from config import CACHE_DIR, SHORTFORM_LONG_FORMAT_MAX_TOKENS
 from generators.quality_gate import (
+    find_causal_claim,
     find_slop_issue,
     has_editorial_violation,
     is_reasoning_leak,
@@ -550,6 +551,12 @@ def validate_note(text, symbol, image):
     slop = find_slop_issue(text)
     if slop:
         return False, f"slop_violation:{slop}"
+    # Causal-claim gate (31 Dec 2026): same class as
+    # validate_shortpost; Notes carry no catalyst field, so an
+    # attribution phrase here is always invented.
+    causal = find_causal_claim(text)
+    if causal:
+        return False, f"causal_claim:{causal}"
     return True, text
 
 

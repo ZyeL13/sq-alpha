@@ -562,6 +562,15 @@ def _call_provider(provider: str, user_prompt: str, system_prompt: str,
                 return None, ("Coarena allowance exhausted (HTTP 402) for "
                               "coarena_luna, resets 00:00 UTC")
 
+            elif response.status_code == 402 and provider == "adaption_qwen4":
+                # Credits exhausted: retrying cannot refill them.
+                # Fail fast to Luna instead of paying a backoff
+                # tax on every draft (Coarena 402 pattern, no
+                # marker: a top-up should work without restart).
+                print(f"  ❌ HTTP 402: Adaption credits exhausted, "
+                      f"falling back: {response.text[:200]}")
+                return None, "Adaption credits exhausted (HTTP 402)"
+
             elif response.status_code == 403 and "model_api_terms_required" in response.text:
                 # Config error, not a retryable failure: the Coarena
                 # account has not accepted the Model API terms.
