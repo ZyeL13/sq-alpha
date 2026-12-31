@@ -1,1 +1,26 @@
-{"bad":[{"post":"$DUNE did almost nothing today, drifting 0.4% on thin volume. $DUNE closed near the middle of its range, and $DUNE looks set to stay quiet until participation returns. The session offered no signal, no volume spike, and no reason to pay close attention. Sometimes the tape is just calm, and this was one of those days.","why":"Repeated cashtag: $DUNE appears three times instead of exactly once."},{"post":"Wait, $DUNE barely moved at all today, drifting just 0.4% on $2.1M of thin volume. The session stayed inside a narrow range, and neither buyers nor sellers showed much interest. It was a quiet day, and the tape offered nothing worth chasing. Sometimes a flat session is simply a flat session, and this one fits that description.","why":"Reaction word before the cashtag: 'Wait,' comes first, so $DUNE is not the first characters."}],"good":[{"post":"$DUNE moved 0.4% on $2.1M volume, roughly a third of its $6.4M daily average, and closed near the middle of its 24-hour range. Nothing in the session stands out: no volume spike, no sharp move, no attempt to test either edge. The quiet tape is the observation itself. A token can spend days like this, and the honest read is that there is nothing to act on, only a calm market to note.","why":"Shrug: a quiet tape with nothing standing out is the observation."},{"post":"$WREN traded $1.8M in 24 hours, down from a $4.2M average, while price drifted 0.6% lower to $0.47. Participation faded through the session, and neither buyers nor sellers pushed the token anywhere meaningful. The range stayed narrow, and the close landed almost exactly where the session began. Quiet days like this say little, and saying little is the point.","why":"Shrug: low volume, narrow range, close near the open."},{"post":"$MOSS ended the session 0.2% higher at $3.05, on $3.4M volume against a $5.8M average. The token spent the whole day inside a 1.1% range, barely testing either side. Volume stayed low, price stayed flat, and the tape offered no disagreement worth naming. Some sessions are simply uneventful, and this one reads as a placeholder until something actually changes.","why":"Shrug: flat price, low volume, no disagreement in the data."}]}
+{
+ "good": [
+  {
+   "post": "$DUNE moved 0.4% on volume about a third of its usual pace, closing near the middle of its range. nothing in the session asks for attention, and forcing a story onto it would say more about the storyteller. some days the tape just declines to perform.",
+   "why": "Shrug: quiet tape stated plainly, one figure, no forced narrative."
+  },
+  {
+   "post": "$WREN drifted 0.6% lower while participation faded to well under half its recent average. neither side showed up with any conviction, and the price barely registered the absence. a market can be open all day and still say almost nothing.",
+   "why": "Shrug: absence as the observation, tersirat."
+  },
+  {
+   "post": "$MOSS ended 0.2% higher after spending the whole session inside a narrow range. volume came in light, the extremes went untested, and the close landed where the open left it. not every session contains a signal, and this one is honest about it.",
+   "why": "Shrug: contrast between open market and no signal."
+  }
+ ],
+ "bad": [
+  {
+   "post": "$DUNE did almost nothing today, drifting 0.4% on thin volume, and $DUNE closed near the middle of its range. $DUNE looks set to stay quiet until participation returns, and $DUNE holders have little to do but wait. the seven-day average says volume is still fading. nothing here is worth watching yet.",
+   "why": "Cashtag repeated four times and seven-day template phrasing."
+  },
+  {
+   "post": "wait, $DUNE barely moved at all, drifting just 0.4% on thin volume through the whole session. let me think about what that means for the next move and whether buyers are quietly loading. the range is tight and something has to give eventually. a breakout feels close from here.",
+   "why": "Reasoning leak opener plus an invented breakout expectation."
+  }
+ ]
+}
