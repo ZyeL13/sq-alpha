@@ -8,8 +8,9 @@ import logging  # TAMBAHKAN
 
 from config import TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, BINANCE_SQUARE_KEY, BINANCE_SQUARE_URL, ARTICLE_MAX_CHARS
 from storage.post_counter import (
-    can_post, increment_post_counter, get_today_posts,
-    mark_daily_limit_reached, DAILY_POST_LIMIT)
+    can_post, confirm_reserved_post, get_today_posts,
+    mark_daily_limit_reached, release_post_slot,
+    try_reserve_post_slot, DAILY_POST_LIMIT)
 from utils.performance_logger import log_post
 from schedulers.square_media import upload_image
 
@@ -172,6 +173,22 @@ def post_to_square(content, format="short", title=None, image_paths=None, symbol
         print("  ⚠️ Content too short for Square")
         return False
 
+    # Claim the daily slot atomically BEFORE publishing: parallel
+    # publishers cannot exceed the limit, and a persist failure
+    # fails closed instead of publishing uncounted (round 9).
+    if not try_reserve_post_slot():
+        shutdown_if_limit_reached()  # raises DailyLimitReached
+        return False
+    try:
+        return _post_to_square_reserved(
+            cleaned, format, title, image_paths, symbol)
+    except BaseException:
+        release_post_slot()
+        raise
+
+
+def _post_to_square_reserved(cleaned, format, title, image_paths,
+                             symbol):
     headers = {
         "X-Square-OpenAPI-Key": BINANCE_SQUARE_KEY,
         "Content-Type": "application/json",
@@ -226,6 +243,7 @@ def post_to_square(content, format="short", title=None, image_paths=None, symbol
         if r.status_code == 504:
             audit_logger.info(f"SQUARE_504_NO_ID|{symbol}|{format}")
             print("  ✅ Square posted (504 treated as success, no post ID)")
+            confirm_reserved_post()
             return True
 
         if r.status_code == 200:
@@ -233,9 +251,11 @@ def post_to_square(content, format="short", title=None, image_paths=None, symbol
             if result.get("success"):
                 share_link = result.get("data", {}).get("shareLink", "")
                 print(f"  ✅ Square posted: {share_link[:60]}...")
+                confirm_reserved_post()
                 return True
             else:
-                error_code = result.get("code")
+                # Code may arrive as int or str (220009 narrowness).
+                error_code = str(result.get("code"))
                 print(f"  ⚠️ Square error {error_code}")
 
                 # 220009 = server-side daily limit reached. Treat
@@ -251,15 +271,19 @@ def post_to_square(content, format="short", title=None, image_paths=None, symbol
                 # was not published; do not shut down, just fail the slot.
                 if error_code == "220014":
                     audit_logger.info(f"SQUARE_UPLOAD_LIMIT|{symbol}|{format}")
+                release_post_slot()
                 return False
         else:
             print(f"  ⚠️ Square HTTP {r.status_code}")
+            release_post_slot()
             return False
 
     except DailyLimitReached:
+        # 220009: slot stays consumed under the limit mark.
         raise
     except Exception as e:
         print(f"  ❌ Square exception: {_redact(e)}")
+        release_post_slot()
         return False
 
 
@@ -308,7 +332,6 @@ def post_to_targets(content, category, symbol=None, hook=None, angle=None, sessi
             return False
         if square_success:
             print("  ✅ Square posted (COUNTED)")
-            increment_post_counter()
             if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
                 if post_to_telegram(content, category):
                     print("  ✅ Telegram posted (not counted)")

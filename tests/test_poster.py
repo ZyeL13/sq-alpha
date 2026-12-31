@@ -42,7 +42,9 @@ def _poster_env(monkeypatch):
     monkeypatch.setattr(poster, "TELEGRAM_CHAT_ID", None)
     monkeypatch.setattr(poster, "can_post", lambda: True)
     monkeypatch.setattr(poster, "shutdown_if_limit_reached", lambda: None)
-    monkeypatch.setattr(poster, "increment_post_counter", lambda: None)
+    monkeypatch.setattr(poster, "try_reserve_post_slot", lambda: True)
+    monkeypatch.setattr(poster, "confirm_reserved_post", lambda: None)
+    monkeypatch.setattr(poster, "release_post_slot", lambda: None)
     calls = []
 
     def fake_post(url, headers=None, json=None, timeout=None):

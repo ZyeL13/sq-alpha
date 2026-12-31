@@ -15,16 +15,15 @@
 # Corrupt/missing-key/future-window state fails CLOSED (exhausted),
 # never resets to zero (A3/A4-R class). A persist failure also fails
 # closed: no attempt runs unaccounted.
-import json
 import os
-import threading
 
 from config import GENERATION_BUDGET_FILE
 from storage.atomic_json import (
-    atomic_write_json, valid_count, window_key_status)
+    atomic_write_json, load_json_strict, valid_count,
+    window_key_status)
 from storage.post_counter import get_reset_window_key
+from storage.state_lock import state_lock
 
-_lock = threading.Lock()
 _EXHAUSTED = 10 ** 9
 
 
@@ -38,8 +37,7 @@ def _load():
     if not os.path.exists(GENERATION_BUDGET_FILE):
         return 0, 0
     try:
-        with open(GENERATION_BUDGET_FILE) as f:
-            data = json.load(f)
+        data = load_json_strict(GENERATION_BUDGET_FILE)
     except Exception:
         data = None
     if not isinstance(data, dict):
@@ -71,7 +69,7 @@ def _persist(rounds, consecutive_empty):
 
 def peek():
     """(rounds, consecutive_empty) currently consumed."""
-    with _lock:
+    with state_lock(GENERATION_BUDGET_FILE):
         return _load()
 
 
@@ -85,7 +83,17 @@ def try_consume(cap) -> bool:
 
     Returns False (attempt must not run) when the budget is spent,
     the state is corrupt, or the accounting cannot be persisted."""
-    with _lock:
+    # Lock acquisition failure also fails closed.
+    try:
+        return _try_consume_locked(cap)
+    except Exception as e:
+        print(f"  ⚠️ GENERATION_BUDGET_LOCK_FAILED|"
+              f"{type(e).__name__}, failing closed")
+        return False
+
+
+def _try_consume_locked(cap) -> bool:
+    with state_lock(GENERATION_BUDGET_FILE):
         rounds, empty = _load()
         if rounds >= cap:
             return False
@@ -103,7 +111,15 @@ def record_outcome(scheduled: bool) -> None:
     round was already consumed. Best-effort: the round itself is
     already accounted, so a persist failure here only loses the
     backoff streak, never budget."""
-    with _lock:
+    try:
+        _record_outcome_locked(scheduled)
+    except Exception as e:
+        print(f"  ⚠️ GENERATION_BUDGET_LOCK_FAILED|"
+              f"{type(e).__name__} (outcome streak only)")
+
+
+def _record_outcome_locked(scheduled: bool) -> None:
+    with state_lock(GENERATION_BUDGET_FILE):
         rounds, empty = _load()
         if rounds >= _EXHAUSTED:
             return
