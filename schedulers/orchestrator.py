@@ -45,6 +45,7 @@ from schedulers.card_renderer import CardRenderError, render_card
 from schedulers.snapshot import CardSnapshot, build_snapshot, snapshot_dict_for_prompt
 from schedulers.poster import DailyLimitReached, post_to_targets
 from storage.format_counter import get_format_counts, increment_format_count
+from storage import generation_budget
 from storage.posts_csv import append_post_row
 from config import (
     ARTICLE_PROMPT_VERSION,
@@ -80,7 +81,7 @@ from schedulers.timing import (
     seconds_until_quiet_end,
     shift_out_of_quiet,
 )
-from storage.post_counter import can_post, DAILY_POST_LIMIT, get_last_published_at, get_reset_window_key, get_today_posts, get_seconds_until_reset
+from storage.post_counter import can_post, DAILY_POST_LIMIT, get_last_published_at, get_today_posts, get_seconds_until_reset
 import logging_config
 from storage.persistent_queue import PersistentQueue
 from storage.scheduled_post_queue import ScheduledPostQueue
@@ -825,28 +826,18 @@ _PROCESSOR_SLEEP_CAP = 1800
 _COLLECTOR_SLEEP_CAP = 900
 _POOL_EMPTY_BACKOFF = 60
 
-# Pool-round budget + abstain backoff (rebuild spec §4.7). Rounds
-# are counted per 07:00 WIB reset window; over MAX_POOL_ROUNDS_PER_DAY
-# the processor sleeps to the next window instead of burning draft
-# generation. Consecutive abstain/empty rounds back off on the
-# ladder below, reset by a scheduled post. The cap is finite by
-# construction (config default 48; audit whole-branch A1): a
-# non-positive value reaching here anyway is treated as 48, never
-# unlimited. State is
-# in-memory — a restart starts a fresh count for the window, which
-# can only overshoot the churn budget, never a posting cap.
+# Shared generation budget + abstain backoff (rebuild spec §4.7,
+# audit round 8 A1-R). One finite daily budget (unit: pool rounds,
+# cap MAX_POOL_ROUNDS_PER_DAY) consumed BEFORE every paid generation
+# attempt on BOTH processor paths — JIT pool round and pre-JIT
+# legacy prepare_post — whatever JIT_SCHEDULING parses to. Failed,
+# abstained, and exception attempts have already consumed their
+# round; state persists across restarts and corrupt state fails
+# closed (storage/generation_budget.py). Consecutive empty rounds
+# back off on the ladder, reset by a scheduled post. The cap is
+# finite by construction (config default 48, maximum 144); a
+# non-positive value reaching here anyway is treated as 48.
 _POOL_BACKOFF_LADDER = (60, 180, 300, 600)
-_pool_round_state = {"window_key": None, "rounds": 0,
-                     "consecutive_empty": 0}
-
-
-def _roll_pool_window():
-    """Reset the round counters when the 07:00 window rolls."""
-    key = get_reset_window_key()
-    if _pool_round_state["window_key"] != key:
-        _pool_round_state["window_key"] = key
-        _pool_round_state["rounds"] = 0
-        _pool_round_state["consecutive_empty"] = 0
 
 
 def _pool_round_cap() -> int:
@@ -858,24 +849,24 @@ def _pool_round_cap() -> int:
 
 
 def _pool_budget_exhausted() -> bool:
-    _roll_pool_window()
-    return _pool_round_state["rounds"] >= _pool_round_cap()
+    return generation_budget.exhausted(_pool_round_cap())
 
 
-def _record_pool_round(scheduled: bool):
-    _roll_pool_window()
-    _pool_round_state["rounds"] += 1
-    if scheduled:
-        _pool_round_state["consecutive_empty"] = 0
-    else:
-        _pool_round_state["consecutive_empty"] += 1
+def _consume_generation_budget() -> bool:
+    """Consume one round before a generation attempt (either path).
+    False = budget spent/corrupt/unpersistable: do not generate."""
+    return generation_budget.try_consume(_pool_round_cap())
+
+
+def _record_generation_outcome(scheduled: bool):
+    generation_budget.record_outcome(scheduled)
 
 
 def _pool_empty_backoff() -> int:
     """Seconds to wait after an abstain/empty round: ladder
     60->180->300->600 on consecutive empty rounds (§4.7)."""
-    step = min(max(_pool_round_state["consecutive_empty"] - 1, 0),
-               len(_POOL_BACKOFF_LADDER) - 1)
+    _, empty = generation_budget.peek()
+    step = min(max(empty - 1, 0), len(_POOL_BACKOFF_LADDER) - 1)
     return _POOL_BACKOFF_LADDER[step]
 
 
@@ -1210,6 +1201,13 @@ def _run_pool_round_once(worker_id, scheduled_queue=None):
             return False, False
         if queue.get_post_count() >= SCHEDULE_BUFFER_MAX:
             return False, False
+        # Consume the shared generation budget BEFORE any draft
+        # generation (A1-M3: an exception after generation must not
+        # bypass accounting). Pre-check exits above never reach
+        # here, so they do not burn budget.
+        if not _consume_generation_budget():
+            audit_logger.info("POOL_BUDGET|exhausted_at_consume")
+            return False, False
         pool_size = DRAFT_POOL_SIZE
         candidates = _collect_candidates(worker_id, pool_size)
         if not candidates:
@@ -1325,12 +1323,18 @@ def _run_pool_round_once(worker_id, scheduled_queue=None):
 def run_pool_round(worker_id, scheduled_queue=None):
     """One JIT pool round; True when a post was scheduled.
 
-    Wraps _run_pool_round_once with the §4.7 accounting: attempted
-    rounds count toward the per-window budget and the consecutive
-    abstain/empty streak that drives the backoff ladder."""
-    scheduled, counted = _run_pool_round_once(worker_id, scheduled_queue)
+    The round's budget is consumed inside _run_pool_round_once
+    before generation; here we only record the outcome streak.
+    An exception still records an empty outcome (the round was
+    already paid for) and propagates."""
+    try:
+        scheduled, counted = _run_pool_round_once(
+            worker_id, scheduled_queue)
+    except Exception:
+        _record_generation_outcome(scheduled=False)
+        raise
     if counted:
-        _record_pool_round(scheduled)
+        _record_generation_outcome(scheduled)
     return scheduled
 
 def _drop_quiet_queue(scheduled_queue) -> int:
@@ -1395,12 +1399,13 @@ def _processor_pool_budget_sleep() -> bool:
     if not _pool_budget_exhausted():
         return False
     wait = get_seconds_until_reset()
-    print(f"  🛑 Pool-round budget reached "
-          f"({_pool_round_state['rounds']}/{MAX_POOL_ROUNDS_PER_DAY}), "
+    rounds, _ = generation_budget.peek()
+    print(f"  🛑 Generation budget reached "
+          f"({rounds}/{_pool_round_cap()}), "
           f"sleeping {wait / 3600:.1f}h until reset...")
     audit_logger.info(
-        f"POOL_BUDGET|rounds={_pool_round_state['rounds']}|"
-        f"max={MAX_POOL_ROUNDS_PER_DAY}|sleep={wait}")
+        f"POOL_BUDGET|rounds={rounds}|"
+        f"max={_pool_round_cap()}|sleep={wait}")
     stop_flag.wait(timeout=max(1.0, wait))
     return True
 
@@ -1455,7 +1460,12 @@ def processor_worker(worker_id: int):
         try:
             if check_and_sleep():
                 break
-            
+            # Shared generation budget (A1-R): the legacy path parks
+            # on the same finite budget as the JIT pool instead of
+            # generating unbounded on failure.
+            if _processor_pool_budget_sleep():
+                continue
+
             item = data_queue.get(timeout=5)
             if item is None:
                 time.sleep(1)
@@ -1511,8 +1521,22 @@ def processor_worker(worker_id: int):
                     exp_hypothesis = (day_plan or {}).get("hypothesis") or ""
                     exp_variable = (day_plan or {}).get(
                         "variable_tested") or ""
-                    prepared = prepare_post(token, cat, scored["scores"],
-                                            **post_extra)
+                    # Consume one shared-budget round BEFORE the
+                    # paid generation attempt; failure/exception
+                    # below has already paid for it (A1-R/A1-M3).
+                    if not _consume_generation_budget():
+                        audit_logger.info(
+                            f"POOL_BUDGET|legacy_exhausted|"
+                            f"{token['symbol']}")
+                        continue
+                    try:
+                        prepared = prepare_post(
+                            token, cat, scored["scores"], **post_extra)
+                    except Exception:
+                        _record_generation_outcome(scheduled=False)
+                        raise
+                    _record_generation_outcome(
+                        scheduled=bool(prepared))
                     if prepared:
                         post, fmt, title, image_paths = prepared
                         current_time = time.time()

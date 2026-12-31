@@ -13,7 +13,7 @@ load_dotenv()
 # knob and warn loudly on stderr; they never parse as "on" or
 # "unlimited" by accident.
 _TRUE_VALUES = ("true", "1", "yes", "on")
-_FALSE_VALUES = ("false", "0", "no", "off", "")
+_FALSE_VALUES = ("false", "0", "no", "off")
 
 
 def _warn_env(name, raw, fallback):
@@ -30,7 +30,9 @@ def _env_bool(name, default=False):
         return True
     if value in _FALSE_VALUES:
         return False
-    # Ambiguous (e.g. "flase"): fail closed, never on.
+    # Ambiguous (e.g. "flase", or empty/whitespace): fail closed,
+    # never on, and never silently (audit round 8 LOW: empty used
+    # to turn default-on flags off with no warning).
     _warn_env(name, raw, False)
     return False
 
@@ -113,6 +115,7 @@ NEWS_DEDUP_FILE = f"{CACHE_DIR}/news_dedup.json"
 NEWS_REVIEW_FILE = f"{CACHE_DIR}/news_review.json"
 POST_COUNTER_FILE = f"{CACHE_DIR}/post_counter.json"
 FORMAT_COUNTER_FILE = f"{CACHE_DIR}/format_counter.json"
+GENERATION_BUDGET_FILE = f"{CACHE_DIR}/generation_budget.json"
 OPENING_ANGLE_FILE = f"{CACHE_DIR}/opening_angles.json"
 REACTIONS_FILE = f"{CACHE_DIR}/reactions_used.json"
 POST_MEMORY_FILE = f"{CACHE_DIR}/post_memory.json"
@@ -275,7 +278,8 @@ PROCESSOR_WORKERS = 1        # number of processor threads
 # Operator target: max 10/day (Binance API ceiling is 100). Tunable via
 # .env (DAILY_POST_LIMIT=25) for temporary tests; a non-numeric value
 # falls back to the default instead of crashing the import.
-DAILY_POST_LIMIT = _env_int("DAILY_POST_LIMIT", 10, minimum=1)
+DAILY_POST_LIMIT = _env_int("DAILY_POST_LIMIT", 10, minimum=1,
+                            maximum=100)  # Binance API ceiling
 
 # Step 1 (spec §2.5): abstain when the best pool draft scores below
 # this. Starting value from a single dry-run pool; calibrate from
@@ -290,7 +294,8 @@ ABSTAIN_THRESHOLD = _env_float(
 # Invalid/negative -> the production floor 2100 (fail closed on
 # cadence); an explicit 0 stays 0 (documented legacy off).
 MIN_PUBLISH_GAP_SECONDS = _env_int(
-    "MIN_PUBLISH_GAP_SECONDS", 0, minimum=0, invalid=2100)
+    "MIN_PUBLISH_GAP_SECONDS", 0, minimum=0, maximum=86400,
+    invalid=2100)
 
 # Pool-round budget (rebuild spec §4.7): max JIT pool rounds per
 # 07:00 WIB reset window, with the abstain backoff ladder
@@ -299,14 +304,14 @@ MIN_PUBLISH_GAP_SECONDS = _env_int(
 # bounds paid spend; 0/negative/non-numeric -> 48 with a loud
 # warning, never unlimited (audit whole-branch A1).
 MAX_POOL_ROUNDS_PER_DAY = _env_int(
-    "MAX_POOL_ROUNDS_PER_DAY", 48, minimum=1)
+    "MAX_POOL_ROUNDS_PER_DAY", 48, minimum=1, maximum=144)
 
 # Step 1 (spec §5.4): max Coarena (Luna) calls sq-alpha makes per UTC
 # day. Call-count cap, not dollars — Luna's per-token price is not
 # published, so usage can't be priced at runtime. 100 = ~2x the
 # expected ~50 calls/day (pool 5 x 10 posts + retries).
 COARENA_SQALPHA_DAILY_CALLS = _env_int(
-    "COARENA_SQALPHA_DAILY_CALLS", 100, minimum=1)
+    "COARENA_SQALPHA_DAILY_CALLS", 100, minimum=1, maximum=1000)
 
 # ========== JIT SCHEDULING (draft pool) ==========
 # Kill switch: JIT_SCHEDULING=false restores the pre-JIT processor
@@ -323,7 +328,7 @@ DRAFT_POOL_SIZE = _env_int(
 # processor/collector sleep when the buffer is full instead of
 # churning; scheduling stays chained 51-69 min apart.
 SCHEDULE_BUFFER_MAX = _env_int(
-    "SCHEDULE_BUFFER_MAX", 3, minimum=1)
+    "SCHEDULE_BUFFER_MAX", 3, minimum=1, maximum=20)
 
 # ========== COINGECKO CONFIG ==========
 COINGECKO_ENABLED = True
@@ -386,7 +391,8 @@ TOKEN_COOLDOWN_OVERRIDES = {
 # hard backstop). Env-able (rebuild spec §4.5: production sets 10,
 # same as the code default); a non-numeric value falls back to 10
 # instead of crashing the import, like DAILY_POST_LIMIT.
-DAILY_POST_TARGET = _env_int("DAILY_POST_TARGET", 10, minimum=1)
+DAILY_POST_TARGET = _env_int("DAILY_POST_TARGET", 10, minimum=1,
+                             maximum=100)
 
 # ========== V3 (EDITORIAL + VISUAL) SETTINGS ==========
 # Phase 1 (2026-11-12): API plumbing for image posts + long-form
@@ -399,7 +405,7 @@ DAILY_POST_TARGET = _env_int("DAILY_POST_TARGET", 10, minimum=1)
 # stays 1 so flag-off behaviour is unchanged). Read at import; a
 # .env change needs a container restart. Non-numeric -> default.
 LONGFORM_MAX_PER_DAY = _env_int(
-    "LONGFORM_MAX_PER_DAY", 1, minimum=0)
+    "LONGFORM_MAX_PER_DAY", 1, minimum=0, maximum=10)
 IMAGE_MAX_PER_DAY = 3
 # Card style for image posts: "sketchnote" (default, Fase 3
 # notebook-paper card) or "plain" (dark V3 snapshot card).

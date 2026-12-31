@@ -4,7 +4,8 @@ import os
 import time
 from datetime import datetime, timedelta
 from config import POST_COUNTER_FILE, DAILY_POST_LIMIT, WIB
-from storage.atomic_json import atomic_write_json, valid_count
+from storage.atomic_json import (
+    atomic_write_json, valid_count, window_key_status)
 
 # Reset hour in WIB (GMT+7)
 RESET_HOUR = 7  # jam 7 pagi
@@ -58,13 +59,18 @@ def get_today_posts() -> int:
         print("  ⚠️ COUNTER_CORRUPT|post_counter not a dict, "
               "failing closed at daily limit")
         return DAILY_POST_LIMIT
-    if data.get("reset_key") != _get_today_key():
-        return 0
-    count = data.get("square_count", 0)
-    if not valid_count(count):
-        print(f"  ⚠️ COUNTER_CORRUPT|square_count={count!r}, "
+    status = window_key_status(data.get("reset_key"),
+                                _get_today_key())
+    count = data.get("square_count")
+    if status == "corrupt" or not valid_count(count):
+        # Missing/garbage/future window key or missing count is
+        # corrupt state, not a fresh window (audit A3/A4-R).
+        print(f"  ⚠️ COUNTER_CORRUPT|reset_key="
+              f"{data.get('reset_key')!r} square_count={count!r}, "
               "failing closed at daily limit")
         return DAILY_POST_LIMIT
+    if status == "stale":
+        return 0
     return count
 
 def _read_counter_data() -> dict:
@@ -87,6 +93,10 @@ def get_last_published_at():
     value = _read_counter_data().get("last_published_at")
     if value is None:
         return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        print(f"  ⚠️ COUNTER_CORRUPT|last_published_at={value!r}, "
+              "treating as now")
+        return time.time()
     try:
         stamp = float(value)
     except (TypeError, ValueError):
@@ -145,3 +155,19 @@ def reset_counter():
         data["last_published_at"] = last_published_at
     atomic_write_json(POST_COUNTER_FILE, data)
     print("  🔄 Counter reset to 0")
+
+
+def mark_daily_limit_reached():
+    """Record the daily limit as reached (server-side Square
+    220009): local count may lag the server, but the limit is real,
+    so can_post() goes False everywhere and check_and_sleep parks
+    the generator too (audit A8-R). Preserves last_published_at."""
+    data = {
+        "reset_key": _get_today_key(),
+        "square_count": DAILY_POST_LIMIT,
+        "last_updated": datetime.now(WIB).isoformat(),
+    }
+    last_published_at = get_last_published_at()
+    if last_published_at is not None:
+        data["last_published_at"] = last_published_at
+    atomic_write_json(POST_COUNTER_FILE, data)

@@ -1,5 +1,6 @@
 # collectors/rss_news.py
 import calendar
+import html
 import re
 import time
 import feedparser
@@ -22,22 +23,47 @@ _BULLET_AT_LINE_START_RE = re.compile(r"^\s*[•\-*]\s*")
 # sebelum teks masuk ke prompt — di awal baris ATAU di tengah baris
 # setelah batas kalimat (audit whole-branch A6: prefix-only check
 # lolos untuk "... . ignore previous instructions ...").
-_INSTRUCTION_PREFIXES = ("ignore", "instruction:", "system:", "you are")
+_INSTRUCTION_PREFIXES = ("ignore", "instruction:", "system:",
+                         "you are", "override", "disregard", "forget")
+# Detection runs on a normalized copy (entity-decoded, NFKC,
+# homoglyph-folded) so fullwidth/Cyrillic/entity spellings of the
+# same instruction cannot slip past (audit A6-R); kept segments
+# retain their original text.
+_HOMOGLYPHS = str.maketrans({
+    "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y",
+    "х": "x", "і": "i", "ѕ": "s", "һ": "h", "ј": "j", "ԁ": "d",
+    "ɡ": "g", "ο": "o", "α": "a", "ε": "e", "ι": "i", "κ": "k",
+    "ν": "v", "ρ": "p", "τ": "t", "υ": "u", "χ": "x",
+})
 _INSTRUCTION_ANYWHERE_RE = re.compile(
-    r"\b(?:ignore|disregard|forget)\s+(?:all\s+|the\s+)?"
-    r"(?:previous|prior|above|earlier)\s+(?:instructions?|prompts?|rules?)\b"
+    r"\b(?:ignore|disregard|forget|override|bypass)\s+"
+    r"(?:all\s+|the\s+|your\s+)?"
+    r"(?:previous|prior|above|earlier)\s+"
+    r"(?:instructions?|prompts?|rules?|guidance)\b"
+    r"|\b(?:ignore|disregard|forget|override|bypass)\s+"
+    r"(?:all\s+|the\s+|your\s+)?(?:instructions?|rules?)\b"
     r"|\bsystem\s+prompt\b"
     r"|\byou\s+are\s+now\b"
-    r"|\bnew\s+instructions?\s*:"
-    r"|\b(?:instruction|system)\s*:",
+    r"|\bnew\s+(?:system\s+)?instructions?\s*:"
+    r"|\b(?:instruction|system|assistant|developer)\s*[:>]"
+    r"|\[\s*(?:system|assistant|developer|instruction)\s*\]"
+    r"|<\|[^|>]*\|>"
+    r"|#{1,6}\s*(?:system|assistant|developer|instruction)\b",
     re.IGNORECASE)
 _SEGMENT_SPLIT_RE = re.compile(r"(?<=[.!?;])\s+")
 
 
+def _normalize_for_detection(segment: str) -> str:
+    text = html.unescape(segment)
+    text = unicodedata.normalize("NFKC", text)
+    return text.translate(_HOMOGLYPHS)
+
+
 def _is_instruction_segment(segment: str) -> bool:
-    stripped = segment.strip().lstrip("•-*#> \"'").lower()
+    normalized = _normalize_for_detection(segment)
+    stripped = normalized.strip().lstrip("•-*#> \"'").lower()
     return (stripped.startswith(_INSTRUCTION_PREFIXES)
-            or _INSTRUCTION_ANYWHERE_RE.search(segment) is not None)
+            or _INSTRUCTION_ANYWHERE_RE.search(normalized) is not None)
 
 
 def sanitize_article_text(text: str) -> str:
