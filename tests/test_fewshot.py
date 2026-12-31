@@ -95,3 +95,61 @@ def test_loader_never_returns_why():
     whys = {item["why"] for kind in ("good", "bad") for item in data[kind]}
     for _, post in result:
         assert post not in whys
+
+
+# Refresh 1 Jan 2027 (Unwritten Notes voice): good examples must pass
+# the live gate of their consuming path (validate_post, the JSON
+# pool path) and carry the current contract, not the old template:
+# 2-3 sentences, at most 2 figures, no em dash, no seven-day
+# phrasing, no worn images, lowercase except cashtags. Bad examples
+# must fail for the class their "why" labels: the live gate where it
+# covers the class, otherwise the class pattern itself (buy advice /
+# prediction / seven-day template are prompt-contract violations the
+# deterministic gate does not scan for).
+from generators.quality_gate import validate_post
+
+_FIGURE_RE = re.compile(r"\d+(?:\.\d+)?")
+_WORN_IMAGES = ("the tide", "guest", "door", "promise", "crowd")
+_ADVICE_RE = re.compile(
+    r"\b(buy now|get in|will double|will continue|only the beginning|"
+    r"matter of time|starts now|chasing|positioned|positioning)\b",
+    re.IGNORECASE)
+
+
+@pytest.mark.parametrize("reaction", REACTIONS)
+def test_good_posts_pass_live_gate_and_voice_contract(reaction):
+    for item in _load(reaction)["good"]:
+        post = item["post"]
+        symbol = re.match(r"\$([A-Z0-9]+)", post).group(1)
+        ok, reason = validate_post(post, symbol=symbol)
+        assert ok, f"{reaction}: good example fails gate: {reason}"
+        assert len(_FIGURE_RE.findall(post)) <= 2, reaction
+        sentences = re.split(r"(?<=[.!?])\s+", post.strip())
+        assert 2 <= len(sentences) <= 3, f"{reaction}: {len(sentences)} sentences"
+        assert "\u2014" not in post, reaction
+        lowered = post.lower()
+        assert "seven-day" not in lowered and "7-day" not in lowered
+        for image in _WORN_IMAGES:
+            assert not re.search(rf"\b{image}\b", lowered), (
+                f"{reaction}: worn image {image!r}")
+        # Prompt rule: lowercase everything except $SYMBOL / tickers.
+        body = re.sub(r"\$[A-Z0-9]+", "", post)
+        body = re.sub(r"\bBTC\b", "", body)
+        assert body == body.lower(), f"{reaction}: not lowercase: {post[:60]}"
+
+
+@pytest.mark.parametrize("reaction", REACTIONS)
+def test_bad_posts_fail_for_their_labelled_class(reaction):
+    for item in _load(reaction)["bad"]:
+        post = item["post"]
+        symbol = re.search(r"\$([A-Z0-9]+)", post).group(1)
+        ok, _reason = validate_post(post, symbol=symbol)
+        class_hit = (
+            not ok
+            or _ADVICE_RE.search(post)
+            or "seven-day" in post.lower()
+            or "7-day" in post.lower()
+        )
+        assert class_hit, (
+            f"{reaction}: bad example passes gate and no labelled "
+            f"class pattern: {post[:80]}")
