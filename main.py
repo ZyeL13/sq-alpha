@@ -15,6 +15,9 @@ def signal_handler(sig, frame):
     sys.exit(0)
 
 signal.signal(signal.SIGINT, signal_handler)
+# Docker stop sends SIGTERM; without a handler the pipeline died
+# mid-write instead of shutting down through the same path.
+signal.signal(signal.SIGTERM, signal_handler)
 
 def show_help():
     print("""

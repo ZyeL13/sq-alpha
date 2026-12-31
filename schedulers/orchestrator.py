@@ -265,7 +265,14 @@ def collector_worker():
             for token in binance_tokens:
                 full_symbol = token.get("full_symbol", "")
                 symbol = token.get("symbol", "")
-                token["age_hours"] = 12 if full_symbol in new_listings else 100
+                # age_hours comes from first_seen (fetch_all_binance);
+                # the exchangeInfo last-30 heuristic used to overwrite
+                # it with 12/100 for every token, erasing real ages.
+                # Only cap a missing/default age for a likely-new
+                # listing, never raise a measured young age.
+                if full_symbol in new_listings and \
+                        token.get("age_hours", 100) >= 100:
+                    token["age_hours"] = 12
 
                 assigned = [a for a in news_assignment.get(symbol, [])
                             if not is_news_seen(a)]

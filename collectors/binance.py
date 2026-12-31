@@ -1,17 +1,17 @@
 # collectors/binance.py
 import time
 import requests
-import json
 import os
 import certifi
 from typing import List, Dict, Any
 from config import STABLE_BLACKLIST, FIRST_SEEN_FILE
+from storage.atomic_json import atomic_write_json, load_json_strict
+from storage.state_lock import state_lock
 import logging_config
 
 TERMUX_CERT = "/data/data/com.termux/files/usr/etc/tls/cert.pem"
 
 def _ssl_verify():
-    import os
     if os.path.exists(TERMUX_CERT):
         return TERMUX_CERT
     try:
@@ -30,25 +30,28 @@ _FIRST_SEEN_FILE = FIRST_SEEN_FILE
 
 
 def load_first_seen_cache():
-    """Load first seen cache from disk"""
+    """Load first seen cache from disk (strict parse; corrupt or
+    missing reads as empty, ages then restart from first sight)."""
     global _first_seen_cache
-    if os.path.exists(_FIRST_SEEN_FILE):
-        try:
-            with open(_FIRST_SEEN_FILE, 'r') as f:
-                _first_seen_cache = json.load(f)
-        except:
-            _first_seen_cache = {}
-    else:
+    try:
+        with state_lock(_FIRST_SEEN_FILE):
+            data = load_json_strict(_FIRST_SEEN_FILE)
+        _first_seen_cache = data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        _first_seen_cache = {}
+    except Exception as e:
+        logger.warning(f"first_seen cache unreadable: {e}")
         _first_seen_cache = {}
 
 
 def save_first_seen_cache():
-    """Save first seen cache to disk"""
+    """Persist first_seen atomically under the shared state lock:
+    a crash mid-write used to tear the file and reset every age."""
     try:
-        with open(_FIRST_SEEN_FILE, 'w') as f:
-            json.dump(_first_seen_cache, f, indent=2)
-    except:
-        pass
+        with state_lock(_FIRST_SEEN_FILE):
+            atomic_write_json(_FIRST_SEEN_FILE, _first_seen_cache)
+    except Exception as e:
+        logger.warning(f"first_seen cache save failed: {e}")
 
 
 def get_token_age_hours(symbol: str, full_symbol: str) -> float:
@@ -82,9 +85,11 @@ def get_token_age_hours(symbol: str, full_symbol: str) -> float:
 
 def fetch_binance_tickers(retries: int = 3) -> List[Dict[str, Any]]:
     """Fetch 24hr ticker data from Binance with retry and certifi SSL"""
+    # Only the ticker endpoint: the old exchangeInfo "fallback"
+    # returns a dict, not a ticker list, so iterating it raised on
+    # every retry and burned ~30s before returning [] anyway.
     urls = [
         "https://data-api.binance.vision/api/v3/ticker/24hr",
-        "https://data-api.binance.vision/api/v3/exchangeInfo",  # untuk get_new_listings
     ]
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -104,7 +109,7 @@ def fetch_binance_tickers(retries: int = 3) -> List[Dict[str, Any]]:
                     symbol = d['symbol']
                     if not symbol.endswith('USDT'):
                         continue
-                    base = symbol.replace('USDT', '')
+                    base = symbol[:-len('USDT')]  # suffix only, not every 'USDT' inside
                     if base in STABLE_BLACKLIST:
                         continue
                     if base.endswith(('DOWN', 'UP', 'BEAR', 'BULL', 'SHORT', 'LONG')):
@@ -189,16 +194,32 @@ def fetch_all_binance(limit: int = None) -> List[Dict[str, Any]]:
     return tokens[:max_tokens]
 
 
+_new_listings_cache = {"at": 0.0, "value": set()}
+NEW_LISTINGS_TTL_SECONDS = 3600
+
+
 def fetch_new_listings() -> set:
+    """Last-30 USDT symbols from exchangeInfo, cached 1h.
+
+    exchangeInfo is a multi-MB payload; the collector cycle used to
+    refetch it every round. On error the stale cached value is
+    returned instead of an empty set."""
+    now = time.time()
+    if _new_listings_cache["value"] and \
+            now - _new_listings_cache["at"] < NEW_LISTINGS_TTL_SECONDS:
+        return set(_new_listings_cache["value"])
     url = "https://data-api.binance.vision/api/v3/exchangeInfo?permissions=SPOT"
     try:
         resp = requests.get(url, timeout=60, verify=_VERIFY)  # 60s, file besar
+        resp.raise_for_status()
         data = resp.json()
         all_usdt = [
             s['symbol'] for s in data['symbols']
             if s['symbol'].endswith('USDT') and s['status'] == 'TRADING'
         ]
-        return set(all_usdt[-30:])
+        value = set(all_usdt[-30:])
+        _new_listings_cache.update(at=now, value=value)
+        return set(value)
     except Exception as e:
         logger.error(f"ExchangeInfo error: {e}")
-        return set()
+        return set(_new_listings_cache["value"])

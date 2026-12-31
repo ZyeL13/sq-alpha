@@ -33,6 +33,24 @@ class ScheduledPostQueue:
                 )
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_scheduled_time ON scheduled_posts(scheduled_time)")
+            # History of scheduled posts for opener-freshness: rows
+            # in scheduled_posts are deleted when claimed/published,
+            # so reading recency from the active queue shrank to
+            # whatever was still waiting (buffer max 2) and the
+            # avoid-list lost every published opener.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS recent_post_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    post TEXT NOT NULL,
+                    scheduled_time REAL NOT NULL
+                )
+            """)
+            if conn.execute(
+                    "SELECT COUNT(*) FROM recent_post_history"
+            ).fetchone()[0] == 0:
+                conn.execute(
+                    "INSERT INTO recent_post_history (post, scheduled_time) "
+                    "SELECT post, scheduled_time FROM scheduled_posts")
             conn.commit()
             self._migrate_v3_columns(conn)
             conn.commit()
@@ -79,6 +97,13 @@ class ScheduledPostQueue:
                 (post, category, symbol, hook, session, provider, scheduled_time,
                  format, title, json.dumps(image_paths) if image_paths else None)
             )
+            conn.execute(
+                "INSERT INTO recent_post_history (post, scheduled_time) "
+                "VALUES (?, ?)", (post, scheduled_time))
+            conn.execute(
+                "DELETE FROM recent_post_history WHERE id NOT IN "
+                "(SELECT id FROM recent_post_history "
+                " ORDER BY scheduled_time DESC, id DESC LIMIT 50)")
             conn.commit()
             conn.close()
             print(f"  📅 Added to schedule: {symbol} at {scheduled_time:.0f}")
@@ -236,8 +261,8 @@ class ScheduledPostQueue:
         with self._lock:
             conn = sqlite3.connect(self.db_path, check_same_thread=False)
             cursor = conn.execute(
-                "SELECT post FROM scheduled_posts "
-                "ORDER BY scheduled_time DESC LIMIT ?",
+                "SELECT post FROM recent_post_history "
+                "ORDER BY scheduled_time DESC, id DESC LIMIT ?",
                 (limit,))
             rows = cursor.fetchall()
             conn.close()
