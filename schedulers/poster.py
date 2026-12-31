@@ -7,7 +7,9 @@ import os
 import logging  # TAMBAHKAN
 
 from config import TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, BINANCE_SQUARE_KEY, BINANCE_SQUARE_URL, ARTICLE_MAX_CHARS
-from storage.post_counter import can_post, increment_post_counter, get_today_posts, DAILY_POST_LIMIT
+from storage.post_counter import (
+    can_post, increment_post_counter, get_today_posts,
+    mark_daily_limit_reached, DAILY_POST_LIMIT)
 from utils.performance_logger import log_post
 from schedulers.square_media import upload_image
 
@@ -91,17 +93,22 @@ def clean_for_square(text: str, format: str = "short") -> str:
 
 
 def shutdown_if_limit_reached():
-    """Shutdown gracefully if daily limit reached"""
+    """Raise DailyLimitReached while the daily limit is reached.
+
+    Every call raises while the limit holds — the latch only
+    suppresses the repeated banner, never the refusal (audit
+    A8-R: the second call used to publish again). The latch
+    clears once posting is possible again (next window)."""
     global _shutdown_done
-    if _shutdown_done:
+    if can_post():
+        _shutdown_done = False
         return
-    
-    if not can_post():
+    if not _shutdown_done:
         _shutdown_done = True
         print(f"\n  🛑 DAILY LIMIT REACHED: {get_today_posts()}/{DAILY_POST_LIMIT} posts to Square")
         print("  📅 Reset at 07:00 WIB")
-        raise DailyLimitReached(
-            f"{get_today_posts()}/{DAILY_POST_LIMIT}")
+    raise DailyLimitReached(
+        f"{get_today_posts()}/{DAILY_POST_LIMIT}")
 
 
 def post_to_telegram(text, category):
@@ -231,9 +238,14 @@ def post_to_square(content, format="short", title=None, image_paths=None, symbol
                 error_code = result.get("code")
                 print(f"  ⚠️ Square error {error_code}")
 
-                # 220009 = daily limit reached
+                # 220009 = server-side daily limit reached. Treat
+                # exactly like the local limit (A8-R): record it in
+                # the counter so can_post() goes False everywhere
+                # and check_and_sleep parks the generator, then
+                # raise instead of swallowing it as a soft failure.
                 if error_code == "220009":
                     audit_logger.info(f"SQUARE_LIMIT|{get_today_posts()}/{DAILY_POST_LIMIT}")
+                    mark_daily_limit_reached()
                     shutdown_if_limit_reached()
                 # 220014 = daily upload limit reached — the post itself
                 # was not published; do not shut down, just fail the slot.
@@ -244,6 +256,8 @@ def post_to_square(content, format="short", title=None, image_paths=None, symbol
             print(f"  ⚠️ Square HTTP {r.status_code}")
             return False
 
+    except DailyLimitReached:
+        raise
     except Exception as e:
         print(f"  ❌ Square exception: {_redact(e)}")
         return False
@@ -275,15 +289,10 @@ def post_to_targets(content, category, symbol=None, hook=None, angle=None, sessi
     remaining = DAILY_POST_LIMIT - today_posts
     print(f"  📊 Square posts today: {today_posts}/{DAILY_POST_LIMIT} (remaining: {remaining})")
 
-    # Post to Telegram (optional, not counted)
-    if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
-        if post_to_telegram(content, category):
-            print("  ✅ Telegram posted (not counted)")
-        else:
-            print("  ⚠️ Telegram failed")
-
-    time.sleep(1)
-
+    # Square first when configured: a limit refusal there must not
+    # leave a partial Telegram publish behind (audit A8-R).
+    # Telegram follows a successful Square post; when Square is not
+    # configured at all, Telegram still goes out as before.
     # Post to Square (counts toward limit)
     square_success = False
     if BINANCE_SQUARE_KEY and BINANCE_SQUARE_URL:
@@ -300,6 +309,11 @@ def post_to_targets(content, category, symbol=None, hook=None, angle=None, sessi
         if square_success:
             print("  ✅ Square posted (COUNTED)")
             increment_post_counter()
+            if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
+                if post_to_telegram(content, category):
+                    print("  ✅ Telegram posted (not counted)")
+                else:
+                    print("  ⚠️ Telegram failed")
 
             # AUDIT LOG: Post berhasil ke Square
             audit_logger.info(f"SQUARE_POSTED|{symbol}|{category}|{hook}|{session}|{format}")
@@ -328,4 +342,9 @@ def post_to_targets(content, category, symbol=None, hook=None, angle=None, sessi
             return False
     else:
         print("  ⚠️ Square not configured")
+        if TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID:
+            if post_to_telegram(content, category):
+                print("  ✅ Telegram posted (not counted)")
+            else:
+                print("  ⚠️ Telegram failed")
         return False

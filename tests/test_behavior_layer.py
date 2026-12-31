@@ -591,25 +591,31 @@ def test_max_pool_rounds_env(monkeypatch):
 
 @pytest.fixture
 def _pool_state(monkeypatch):
-    state = {"window_key": None, "rounds": 0, "consecutive_empty": 0}
-    monkeypatch.setattr(orch, "_pool_round_state", state)
-    monkeypatch.setattr(orch, "get_reset_window_key",
+    """Shared generation budget on a tmp file (conftest isolates
+    the path), window pinned; returns the budget module."""
+    import storage.generation_budget as gb
+    monkeypatch.setattr(gb, "get_reset_window_key",
                         lambda now=None: "2026-12-15_07:00")
-    return state
+    return gb
+
+
+def _attempt(scheduled):
+    assert orch._consume_generation_budget() is True
+    orch._record_generation_outcome(scheduled)
 
 
 def test_backoff_ladder(monkeypatch, _pool_state):
     monkeypatch.setattr(orch, "MAX_POOL_ROUNDS_PER_DAY", 48)
     waits = []
     for _ in range(5):
-        orch._record_pool_round(scheduled=False)
+        _attempt(False)
         waits.append(orch._pool_empty_backoff())
     assert waits == [60, 180, 300, 600, 600]
     # A scheduled post resets the streak.
-    orch._record_pool_round(scheduled=True)
-    assert _pool_state["consecutive_empty"] == 0
+    _attempt(True)
+    assert _pool_state.peek()[1] == 0
     assert orch._pool_empty_backoff() == 60
-    assert _pool_state["rounds"] == 6
+    assert _pool_state.peek()[0] == 6
 
 
 def test_backoff_nonpositive_cap_fails_closed(monkeypatch, _pool_state):
@@ -617,30 +623,30 @@ def test_backoff_nonpositive_cap_fails_closed(monkeypatch, _pool_state):
     # treated as the finite default 48, never unlimited (A1).
     monkeypatch.setattr(orch, "MAX_POOL_ROUNDS_PER_DAY", 0)
     for _ in range(4):
-        orch._record_pool_round(scheduled=False)
+        _attempt(False)
     assert orch._pool_empty_backoff() == 600  # ladder, not legacy
     assert orch._pool_budget_exhausted() is False
-    _pool_state["rounds"] = 48
+    _pool_state._persist(48, 4)
     assert orch._pool_budget_exhausted() is True
 
 
 def test_pool_budget_exhaustion_and_rollover(monkeypatch, _pool_state):
     monkeypatch.setattr(orch, "MAX_POOL_ROUNDS_PER_DAY", 2)
     assert orch._pool_budget_exhausted() is False
-    orch._record_pool_round(scheduled=True)
-    orch._record_pool_round(scheduled=False)
+    _attempt(True)
+    _attempt(False)
     assert orch._pool_budget_exhausted() is True
     # Next 07:00 window resets rounds and the empty streak.
-    monkeypatch.setattr(orch, "get_reset_window_key",
+    monkeypatch.setattr(_pool_state, "get_reset_window_key",
                         lambda now=None: "2026-12-16_07:00")
     assert orch._pool_budget_exhausted() is False
-    assert _pool_state["rounds"] == 0
-    assert _pool_state["consecutive_empty"] == 0
+    assert _pool_state.peek()[0] == 0
+    assert _pool_state.peek()[1] == 0
 
 
 def test_processor_pool_budget_sleep(monkeypatch, _pool_state):
     monkeypatch.setattr(orch, "MAX_POOL_ROUNDS_PER_DAY", 48)
-    _pool_state.update({"window_key": "2026-12-15_07:00", "rounds": 48})
+    _pool_state._persist(48, 0)
     monkeypatch.setattr(orch, "get_seconds_until_reset", lambda: 3600)
     audit = []
     monkeypatch.setattr(orch.audit_logger, "info",
@@ -651,7 +657,7 @@ def test_processor_pool_budget_sleep(monkeypatch, _pool_state):
     assert flag.waits == [3600]
     assert "POOL_BUDGET|rounds=48|max=48|sleep=3600" in audit
     # Under budget: no sleep.
-    _pool_state["rounds"] = 47
+    _pool_state._persist(47, 0)
     assert orch._processor_pool_budget_sleep() is False
     assert flag.waits == [3600]
 
@@ -663,16 +669,16 @@ def test_pool_rounds_counted_only_when_attempted(
     # Buffer-full pre-check exit: not counted, no budget burned.
     monkeypatch.setattr(orch, "SCHEDULE_BUFFER_MAX", 0)
     assert _run_pool(ns, monkeypatch, ["AAA"]) is False
-    assert _pool_state["rounds"] == 0
+    assert _pool_state.peek()[0] == 0
     # Attempted round that schedules: counted, streak reset.
     monkeypatch.setattr(orch, "SCHEDULE_BUFFER_MAX", 3)
     assert _run_pool(ns, monkeypatch, ["AAA"]) is True
-    assert _pool_state["rounds"] == 1
-    assert _pool_state["consecutive_empty"] == 0
+    assert _pool_state.peek()[0] == 1
+    assert _pool_state.peek()[1] == 0
     # Attempted round with no candidates: counted as empty.
     assert _run_pool(ns, monkeypatch, []) is False
-    assert _pool_state["rounds"] == 2
-    assert _pool_state["consecutive_empty"] == 1
+    assert _pool_state.peek()[0] == 2
+    assert _pool_state.peek()[1] == 1
 
 
 def test_processor_waits_backoff_ladder(tmp_path, monkeypatch,
@@ -681,8 +687,7 @@ def test_processor_waits_backoff_ladder(tmp_path, monkeypatch,
     ladder step for the current streak (2 empties -> 180s)."""
     monkeypatch.delenv("QUIET_HOURS", raising=False)
     monkeypatch.setattr(orch, "MAX_POOL_ROUNDS_PER_DAY", 48)
-    _pool_state.update({"window_key": "2026-12-15_07:00", "rounds": 2,
-                        "consecutive_empty": 2})
+    _pool_state._persist(2, 2)
     queue = ScheduledPostQueue(db_path=str(tmp_path / "sq.db"))
     monkeypatch.setattr(orch, "ScheduledPostQueue", lambda: queue)
     monkeypatch.setattr(orch, "check_and_sleep", lambda: False)

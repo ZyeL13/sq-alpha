@@ -18,7 +18,8 @@ import threading
 from datetime import datetime, timedelta
 
 from config import FORMAT_COUNTER_FILE, WIB
-from storage.atomic_json import atomic_write_json, valid_count
+from storage.atomic_json import (
+    atomic_write_json, valid_count, window_key_status)
 from storage.post_counter import RESET_HOUR
 
 _lock = threading.Lock()
@@ -53,14 +54,19 @@ def get_format_counts() -> dict:
         print("  ⚠️ COUNTER_CORRUPT|format_counter unreadable, "
               "format caps failing closed")
         return {fmt: 10 ** 9 for fmt in _FORMATS}
-    if data.get("reset_key") == _get_today_key():
+    status = window_key_status(data.get("reset_key"),
+                                _get_today_key())
+    if status == "corrupt" or any(
+            not valid_count(data.get(fmt)) for fmt in _FORMATS):
+        # Missing/garbage/future window key or missing count is
+        # corrupt state, not a fresh window (audit A3/A4-R).
+        print("  ⚠️ COUNTER_CORRUPT|format_counter state "
+              f"reset_key={data.get('reset_key')!r}, "
+              "format caps failing closed")
+        return {f: 10 ** 9 for f in _FORMATS}
+    if status == "current":
         for fmt in _FORMATS:
-            value = data.get(fmt, 0)
-            if not valid_count(value):
-                print(f"  ⚠️ COUNTER_CORRUPT|{fmt}={value!r}, "
-                      "format caps failing closed")
-                return {f: 10 ** 9 for f in _FORMATS}
-            counts[fmt] = value
+            counts[fmt] = data[fmt]
     return counts
 
 
