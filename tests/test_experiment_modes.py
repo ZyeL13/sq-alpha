@@ -74,7 +74,7 @@ def _stub_pg_generate(monkeypatch, replies):
 _PULSE_NO_Q = ("$XYZ climbed +5.0% to $1.50 on $1.0M of volume.\n"
                "No catalyst in sight, just steady buying.\n\n"
                "Buyers kept showing up near the highs all session long.")
-_PULSE_WITH_Q = (_PULSE_NO_Q + " $XYZ at $1.50 — bounce or lower low first?")
+_PULSE_WITH_Q = (_PULSE_NO_Q + " $XYZ at $1.50, bounce or lower low first?")
 
 
 @pytest.fixture(autouse=True)
@@ -181,7 +181,7 @@ _CONTRARIAN_GOOD = (
     "called the move dead. Everyone says the rally is over, yet the "
     "tape held its range and the volume stayed with the move instead "
     "of fading. The read is wrong if volume returns to its weekly "
-    "average — does the tape at $1.50 say fade or follow-through?")
+    "average, does the tape at $1.50 say fade or follow-through?")
 
 
 def test_contrarian_compliant_draft_passes_both_validators(monkeypatch):

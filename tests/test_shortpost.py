@@ -334,13 +334,16 @@ def test_em_dash_rejected():
 
 
 def test_en_dash_and_hyphen_not_banned():
-    # Scope is the em dash (U+2014) ONLY.
-    ok, text = _ok(
+    # Scope since 1 Jan 2027 (zyel): the em dash AND its
+    # sentence-dash substitutes. An en dash doing em-dash work
+    # is banned; the plain hyphen stays legal.
+    ok, reason = _ok(
         "$HYPE: Forty-four million changed hands, yet the price "
         "barely moved. Sometimes the loudest rooms reveal the least "
         "about who is actually leaving \u2013 and nobody looked up.",
         "HYPE", HYPE_TOKEN, HYPE_SNAPSHOT)
-    assert ok, text
+    assert not ok
+    assert reason.startswith("em_dash:en_dash")
     ok, text = _ok(
         "$HYPE: Forty-four million changed hands, yet the price "
         "barely moved. Sometimes the loudest rooms reveal the least "

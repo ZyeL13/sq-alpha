@@ -1221,6 +1221,12 @@ def _field_block_instruction(field, reasons, article, token, pack):
             phrase = reason.split(":", 1)[1]
             extra.append(
                 f"Remove the weighing construction '{phrase}'.")
+        elif reason.startswith("em_dash:"):
+            extra.append(
+                "Remove every em dash and dash substitute from "
+                "this field; use a comma, a period, or the word "
+                "\"and\" instead. Keep every other sentence "
+                "unchanged.")
         elif reason.startswith(("number_not_in_snapshot:",
                                 "headline_deck_number_not_in_snapshot:")):
             number = reason.split(":", 1)[1]
@@ -1481,7 +1487,14 @@ def _validate_candidate(parsed, pack, symbol, category,
         if section_key is not None:
             drop = _section_family_reasons(section_key)
             failures = [f for f in failures if f[0] not in drop]
-        if all(f[0] != text_failure[0] for f in failures):
+        # The em-dash text failure and the JSON gate's
+        # "em_dash:<field>" are the same defect; keep the
+        # field-level one so repair rewrites one field.
+        same_defect = (
+            text_failure[0].startswith("em_dash")
+            and any(f[0].startswith("em_dash:") for f in failures))
+        if not same_defect and all(
+                f[0] != text_failure[0] for f in failures):
             # Gate order: the text gate files under "6b", first.
             failures.insert(0, text_failure)
     # Worn-title ban (rebuild spec §7.2, REBUILD_SCORING only):

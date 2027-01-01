@@ -755,11 +755,15 @@ def test_ena_new_article_passes_new_gates():
 
     pack = ena_pack()
     new = ena_new_article()
+    # Em-dash gate (1 Jan 2027) also reports this verbatim
+    # article: its opening carries an em dash, first in gate
+    # order, ahead of the D5 catalogue failure.
     assert validate_article_json(new, pack["facts"], pack) == (
-        False, "missing_list_catalogue:hidden_context", "3")
+        False, "em_dash:opening", "1")
     title = re.sub(r"\$([A-Z]+)", r"\1", new["title"]).strip()
-    assert validate_longform(
-        title, _assemble_labelled_body(new), symbol="ENA")[0] is True
+    ok, reason = validate_longform(
+        title, _assemble_labelled_body(new), symbol="ENA")
+    assert not ok and reason.startswith("em_dash")
     counts = {k: len(_disclosure_sentences(new[k]))
               for k in ARTICLE_SECTION_KEYS}
     assert counts == {"opening": 0, "development": 0,

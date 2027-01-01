@@ -44,6 +44,8 @@ import llm
 from config import CACHE_DIR, SHORTFORM_LONG_FORMAT_MAX_TOKENS
 from generators.quality_gate import (
     find_causal_claim,
+    em_dash_reason,
+    find_em_dash_issue,
     find_slop_issue,
     has_editorial_violation,
     is_reasoning_leak,
@@ -557,6 +559,11 @@ def validate_note(text, symbol, image):
     causal = find_causal_claim(text)
     if causal:
         return False, f"causal_claim:{causal}"
+    # Em-dash gate (1 Jan 2027): same ban as validate_shortpost,
+    # every publish path. The Notes retry loop re-rolls it.
+    dash = find_em_dash_issue(text)
+    if dash:
+        return False, em_dash_reason(dash)
     return True, text
 
 

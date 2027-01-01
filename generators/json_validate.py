@@ -19,6 +19,7 @@ from generators.quality_gate import (
     LONGFORM_MAX_HEADLINE_CHARS,
     LONGFORM_MIN_CONCLUSION_WORDS,
     LONGFORM_MIN_SECTION_WORDS,
+    find_em_dash_issue,
     has_editorial_violation,
     is_mechanical_opening,
 )
@@ -529,6 +530,27 @@ def _gate_completeness(article) -> "str | None":
     if not unwritten.endswith("."):
         return "unwritten_incomplete"
     return None
+
+
+def _gate_em_dash(article) -> "str | None":
+    """Em-dash gate (1 Jan 2027): no article field may carry
+    the em dash or its sentence-dash substitutes. Returns
+    "em_dash:<field>" for the first offending field.
+    Non-dict / non-string fields pass here (completeness
+    already reports them)."""
+    fields = _em_dash_fields(article)
+    return f"em_dash:{fields[0]}" if fields else None
+
+
+def _em_dash_fields(article) -> list:
+    """Every article field carrying a banned dash, in field
+    order, so one repair round fixes them all instead of
+    discovering the next field a round later."""
+    if not isinstance(article, dict):
+        return []
+    return [key for key in ARTICLE_FIELDS
+            if isinstance(article.get(key), str)
+            and find_em_dash_issue(article[key])]
 
 
 def _gate_literary(article, snapshot_dict) -> "str | None":
@@ -1262,6 +1284,9 @@ def _field_for_reason(reason, article) -> "str | None":
     rules and falls through to the parse rules."""
     if not isinstance(reason, str):
         return None
+    if reason.startswith("em_dash:"):
+        field = reason.split(":", 1)[1]
+        return field if field in ARTICLE_FIELDS else None
     if reason.startswith("weighing_language:"):
         return "conflict"
     if reason == "mechanical_opening":
@@ -1329,6 +1354,13 @@ def collect_article_failures(article, snapshot_dict, research_pack):
     passes there, since _gate_completeness already reports the
     structural defect); the guard is defence in depth only."""
     failures = []
+    # Em-dash gate reports every offending field at once (one
+    # repair round fixes all), unlike the one-reason gates.
+    try:
+        for field in _em_dash_fields(article):
+            failures.append((f"em_dash:{field}", "1", field))
+    except Exception:
+        failures.append(("gate_exception:1", "1", None))
     for gate, fn in (
         ("6b", lambda: _gate_completeness(article)),
         ("1", lambda: _gate_literary(article, snapshot_dict)),
