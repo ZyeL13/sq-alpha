@@ -1,26 +1,26 @@
 {
- "good": [
-  {
-   "post": "$NIMBUS fell 8.2% while BTC gained 2.1% in the same session, a gap of more than ten points. volume ran heavier than usual on the way down, so the exit was not reluctant. on a green day for the market, this token found its own weather.",
-   "why": "Contrast: divergence is the note, image from the relation."
-  },
-  {
-   "post": "$SOLAR rose 12.6% while BTC slipped, and turnover printed about 2.4x its recent average through the session. strength that isolated is either early or alone, and one session cannot tell the two apart with any honesty. tomorrow's tape will have to finish the sentence this one started.",
-   "why": "Contrast left two-way; no ranking of readings."
-  },
-  {
-   "post": "$EMBER dropped 5.5% on a day the market held flat, with volume close to its average rather than panicked. no rush for the exit showed up in the print, the price simply stepped down and stayed there. quiet declines leave the fewest clues behind.",
-   "why": "Contrast: calm market, specific decline, cause unwritten."
-  }
- ],
- "bad": [
-  {
-   "post": "$NIMBUS fell 8.2% while BTC gained 2.1%, and $NIMBUS looks weak against the market today. the gap between $NIMBUS and BTC is more than ten points, which is a big divergence. $NIMBUS volume was heavy on the drop as well. this weakness will probably continue tomorrow.",
-   "why": "Cashtag repeated, numbers restated, prediction tacked on."
-  },
-  {
-   "post": "wait, $NIMBUS dropped 8.2% while BTC actually gained 2.1% today, a gap of more than ten points. let me think about why sellers targeted this token specifically on a green day. the volume behind the drop was 1.7x the average. something must be wrong with it.",
-   "why": "Reasoning leak and an invented defect as cause."
-  }
- ]
+  "good": [
+    {
+      "post": "$NIMBUS finding its own weather on a green market day is the whole note: down 8.2% while BTC gained 2.1% in the same session. volume ran heavier than usual on the way down, so the exit was not reluctant. divergence this clean rarely needs decoration.",
+      "why": "Contrast: divergence is the note, image from the relation."
+    },
+    {
+      "post": "$SOLAR moving alone while BTC slipped is either early or isolated, and the print cannot separate the two: up 12.6% on turnover about 2.4x its recent average. strength that isolated deserves a second look, not a verdict. the next session gets the deciding vote.",
+      "why": "Contrast left two-way; no ranking of readings."
+    },
+    {
+      "post": "$EMBER stepping down on a flat market day, with no panic attached, is oddly specific: down 5.5% on volume close to its average. no rush for the exit showed up in the print, the price simply stepped down and stayed there. quiet declines leave the fewest clues behind.",
+      "why": "Contrast: calm market, specific decline, cause unwritten."
+    }
+  ],
+  "bad": [
+    {
+      "post": "$NIMBUS fell 8.2% while BTC gained 2.1%, and $NIMBUS looks weak against the market today. the gap between $NIMBUS and BTC is more than ten points, which is a big divergence. $NIMBUS volume was heavy on the drop as well. this weakness will probably continue tomorrow.",
+      "why": "Cashtag repeated, numbers restated, prediction tacked on."
+    },
+    {
+      "post": "wait, $NIMBUS dropped 8.2% while BTC actually gained 2.1% today, a gap of more than ten points. let me think about why sellers targeted this token specifically on a green day. the volume behind the drop was 1.7x the average. something must be wrong with it.",
+      "why": "Reasoning leak and an invented defect as cause."
+    }
+  ]
 }

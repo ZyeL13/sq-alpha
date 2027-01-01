@@ -1,26 +1,26 @@
 {
- "good": [
-  {
-   "post": "$MIRA slipped 5.8% toward the same area it has visited three times in six weeks, and each visit so far ended the same quiet way. the repetition is either a floor being tested or a habit being formed. the tape has not said which, and it rarely announces the difference in advance.",
-   "why": "Dejavu: repetition named, outcome left open, one figure."
-  },
-  {
-   "post": "$HALO dropped 4.1% on volume almost identical to its last two pullbacks, both of which faded into slow recoveries. the shape is familiar enough to feel scripted, which is exactly when scripts tend to break. recognition is not the same as knowing how this one ends.",
-   "why": "Dejavu with restraint; no prediction from the pattern."
-  },
-  {
-   "post": "$PICO is drifting lower again, down 3.9%, in the same slow shape that preceded its last three bounces. the pattern may hold a fourth time, or the fourth visit is where it stops being a pattern at all. the chart remembers everything except what happens next.",
-   "why": "Dejavu: one hedge only, ending unresolved."
-  }
- ],
- "bad": [
-  {
-   "post": "$MIRA has bounced from this level three times, so buy now before it runs again. the pattern is obvious, the token always recovers here, and waiting only means paying more later. every dip has been a gift and this one will be no different. get in while the setup is still cheap.",
-   "why": "Prediction plus buy advice: turns a repeated pattern into a guaranteed outcome."
-  },
-  {
-   "post": "$MIRA will double from here because accumulation has been building for weeks under the surface. smart money knows this level always holds and the next leg up is already loading. the seven-day volume confirms the setup is ready. anyone not positioned will be chasing soon enough.",
-   "why": "Invented accumulation cause, forbidden phrases, seven-day template."
-  }
- ]
+  "good": [
+    {
+      "post": "$MIRA back in the same area, ending the visit the same quiet way, feels familiar enough to distrust: down 5.8% toward a level the chart keeps revisiting. the repetition is either a floor being tested or a habit being formed. the tape has not said which, and rarely announces the difference.",
+      "why": "Dejavu: repetition named, outcome left open, one figure."
+    },
+    {
+      "post": "$HALO repeating a familiar pullback shape is exactly when the script tends to break: down 4.1% on volume close to its recent pullbacks. recognition is not the same as knowing how this one ends. the shape is documented, the ending is not.",
+      "why": "Dejavu with restraint; no prediction from the pattern."
+    },
+    {
+      "post": "$PICO drifting lower in the same slow shape again is recognition without much information: down 3.9% in a move the chart has rehearsed before. the pattern may hold, or this visit is where it stops being a pattern at all. the chart remembers everything except what happens next.",
+      "why": "Dejavu: one hedge only, ending unresolved."
+    }
+  ],
+  "bad": [
+    {
+      "post": "$MIRA has bounced from this level three times, so buy now before it runs again. the pattern is obvious, the token always recovers here, and waiting only means paying more later. every dip has been a gift and this one will be no different. get in while the setup is still cheap.",
+      "why": "Prediction plus buy advice: turns a repeated pattern into a guaranteed outcome."
+    },
+    {
+      "post": "$MIRA will double from here because accumulation has been building for weeks under the surface. smart money knows this level always holds and the next leg up is already loading. the seven-day volume confirms the setup is ready. anyone not positioned will be chasing soon enough.",
+      "why": "Invented accumulation cause, forbidden phrases, seven-day template."
+    }
+  ]
 }

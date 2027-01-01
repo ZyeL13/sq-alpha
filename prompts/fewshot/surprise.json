@@ -1,26 +1,26 @@
 {
- "good": [
-  {
-   "post": "$NOVA jumped 11.4% in a session where almost nothing else moved, and turnover ran about 2.6x its usual pace. a move that size normally leaves a reason lying around in plain sight. this one has not, and the absence is the part that stays with you.",
-   "why": "Surprise: sharp move, no visible reason, tersirat close; two figures only."
-  },
-  {
-   "post": "$ORBIT climbed 8.7% after three flat sessions, with volume near double its weekly average. nothing in the session explains the timing, and the chart offers no announcement to point at. the token simply woke up in a room where everyone else stayed seated.",
-   "why": "Surprise at timing; image derived from the flat-market relation, no invented cause."
-  },
-  {
-   "post": "$KITE rose 6.3% while BTC added almost nothing, and participation doubled against its recent average. modest on paper, strange in context, the kind of print that makes you check the ticker twice. whatever changed hands today, the record does not say why.",
-   "why": "Surprise via context contrast; cause left unwritten."
-  }
- ],
- "bad": [
-  {
-   "post": "$NOVA jumped 11.4% because buyers stepped in after the listing news, and volume ran 2.6x the average. the breakout is confirmed now and momentum should carry it higher from here. smart entries were made early and late buyers will have to chase. this is only the beginning of the move.",
-   "why": "Causal claim without a catalyst: invents buyers and listing news as the reason."
-  },
-  {
-   "post": "$NOVA is riding the tide now, up 11.4% on volume 2.6x the average while the market slept. the tide always lifts the strongest names first and this one is clearly leading. expect the current to keep pushing it toward new highs. positioning early is how these moves are caught.",
-   "why": "Generic market imagery: 'the tide' says nothing about this token's data relation."
-  }
- ]
+  "good": [
+    {
+      "post": "$NOVA moving like that while almost nothing else did is the surprise, full stop: up 11.4% with turnover about 2.6x its usual pace. a move that size normally leaves a reason lying around in plain sight. this one has not, and the absence stays in the frame.",
+      "why": "Surprise: sharp move, no visible reason, tersirat close; two figures only."
+    },
+    {
+      "post": "$ORBIT waking up after a flat stretch, while the rest stayed seated, is strange timing by any measure: up 8.7% with volume well above its weekly average. nothing in the session explains the timing, and the chart offers no announcement to point at. the token simply moved first.",
+      "why": "Surprise at timing; image derived from the flat-market relation, no invented cause."
+    },
+    {
+      "post": "$KITE modest on paper and strange in context is the print worth a second look: up 6.3% while BTC added almost nothing, participation well above its recent average. whatever changed hands today, the record does not say why. context is doing all the work here.",
+      "why": "Surprise via context contrast; cause left unwritten."
+    }
+  ],
+  "bad": [
+    {
+      "post": "$NOVA jumped 11.4% because buyers stepped in after the listing news, and volume ran 2.6x the average. the breakout is confirmed now and momentum should carry it higher from here. smart entries were made early and late buyers will have to chase. this is only the beginning of the move.",
+      "why": "Causal claim without a catalyst: invents buyers and listing news as the reason."
+    },
+    {
+      "post": "$NOVA is riding the tide now, up 11.4% on volume 2.6x the average while the market slept. the tide always lifts the strongest names first and this one is clearly leading. expect the current to keep pushing it toward new highs. positioning early is how these moves are caught.",
+      "why": "Generic market imagery: 'the tide' says nothing about this token's data relation."
+    }
+  ]
 }

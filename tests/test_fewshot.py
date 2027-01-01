@@ -140,16 +140,48 @@ def test_good_posts_pass_live_gate_and_voice_contract(reaction):
 
 @pytest.mark.parametrize("reaction", REACTIONS)
 def test_bad_posts_fail_for_their_labelled_class(reaction):
+    # Round 11 B-R11-3: every bad example must fail the LIVE gate
+    # itself (buy-advice/prediction is now a gate class), not just
+    # match a test-side pattern.
     for item in _load(reaction)["bad"]:
         post = item["post"]
         symbol = re.search(r"\$([A-Z0-9]+)", post).group(1)
-        ok, _reason = validate_post(post, symbol=symbol)
-        class_hit = (
-            not ok
-            or _ADVICE_RE.search(post)
-            or "seven-day" in post.lower()
-            or "7-day" in post.lower()
-        )
-        assert class_hit, (
-            f"{reaction}: bad example passes gate and no labelled "
-            f"class pattern: {post[:80]}")
+        ok, reason = validate_post(post, symbol=symbol)
+        assert not ok, (
+            f"{reaction}: bad example passes live gate: {post[:80]}")
+
+
+# Round 11 B-R11-3: good examples must satisfy the prompt contract
+# they teach (post_generator opening/person rules), executed here:
+# cashtag first, reaction voice after it, NOT a plain price-move
+# sentence (price verb + figure up front), no "you"/"we", and no
+# spelled-out quantities evading the figure cap.
+_PRICE_VERBS = (
+    "gained|climbed|rose|fell|dropped|jumped|surged|moved|drifted|"
+    "ended|traded|slipped|is|was|has|have")
+_MECHANICAL_OPENING_RE = re.compile(
+    rf"^\$[A-Z0-9]+ (?:{_PRICE_VERBS})\b[^.]*?\d", re.IGNORECASE)
+_SPELLED_NUMBER_RE = re.compile(
+    r"\b(two|three|four|five|six|seven|eight|nine|ten)\s+"
+    r"(times|sessions|weeks|days|points|hours)\b"
+    r"|\b(double|twice)\b|\ba (third|half|quarter)\b",
+    re.IGNORECASE)
+
+
+@pytest.mark.parametrize("reaction", REACTIONS)
+def test_good_posts_satisfy_opening_and_person_contract(reaction):
+    for item in _load(reaction)["good"]:
+        post = item["post"]
+        assert not _MECHANICAL_OPENING_RE.match(post), (
+            f"{reaction}: mechanical price-move opening: {post[:80]}")
+        # The first figure must not arrive in the opening clause's
+        # first words: reaction first, number as evidence after.
+        first_sentence = post.split(".")[0]
+        words_before_figure = re.split(r"\d", first_sentence)[0].split()
+        assert len(words_before_figure) >= 6, (
+            f"{reaction}: figure before reaction voice: {post[:80]}")
+        lowered = post.lower()
+        assert not re.search(r"\byou\b", lowered), reaction
+        assert not re.search(r"\bwe\b", lowered), reaction
+        assert not _SPELLED_NUMBER_RE.search(post), (
+            f"{reaction}: spelled-out quantity: {post[:80]}")
