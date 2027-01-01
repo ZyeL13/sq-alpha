@@ -4,8 +4,8 @@ import logging
 from typing import List, Dict, Any, Optional
 from pycoingecko import CoinGeckoAPI
 from config import COINGECKO_CACHE_FILE
-from storage.atomic_json import atomic_write_json, load_json_strict
-from storage.state_lock import state_lock
+from storage.cache_state import NO_WRITE, read_state, update_state, \
+    valid_timestamp
 
 log = logging.getLogger(__name__)
 
@@ -21,61 +21,104 @@ _last_call_time = 0
 _cache_loaded = False
 
 
+def _sanitise_cache(data, now=None):
+    """Keep only well-formed entries: dict with data + a finite,
+    non-future timestamp. A foreign/corrupt entry is a miss
+    (dropped), never a crash repeated every cycle, and a
+    NaN/Infinity/future stamp is never served forever (A2)."""
+    clean = {}
+    for key, entry in data.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            continue
+        if "data" not in entry:
+            continue
+        stamp = valid_timestamp(entry.get("timestamp"), now=now)
+        if stamp is None:
+            continue
+        clean[key] = {"data": entry["data"], "timestamp": stamp}
+    return clean
+
+
 def _load_cache():
     """Load THIS module's cache from COINGECKO_CACHE_FILE.
 
     Previously imported from storage.cache, whose _load_cache/
     _save_cache operate on the LLM response cache (different file,
     different dict): the CoinGecko cache never persisted and every
-    save rewrote the LLM cache file."""
+    save rewrote the LLM cache file. The loaded flag is set only
+    after the load completes (round 11 LOW: it was set before, so
+    a failed load still read as loaded)."""
     global _cache, _cache_loaded
-    _cache_loaded = True
     try:
-        with state_lock(CACHE_FILE):
-            data = load_json_strict(CACHE_FILE)
-        if isinstance(data, dict):
-            _cache = data
-    except FileNotFoundError:
-        _cache = {}
+        _cache = read_state(CACHE_FILE, _sanitise_cache)
     except Exception as e:
         log.warning(f"CoinGecko cache unreadable, starting empty: {e}")
         _cache = {}
+    _cache_loaded = True
 
 
 def _save_cache():
+    """Persist as a locked read-modify-write merge: keys another
+    process wrote survive a save from a stale in-memory dict."""
+    global _cache
+    snapshot = _sanitise_cache(dict(_cache))
+
+    def merge(state):
+        for key, entry in snapshot.items():
+            current = state.get(key)
+            if current is None or \
+                    entry["timestamp"] >= current["timestamp"]:
+                state[key] = entry
+        return dict(state)
+
     try:
-        with state_lock(CACHE_FILE):
-            atomic_write_json(CACHE_FILE, _cache)
+        _cache = update_state(CACHE_FILE, _sanitise_cache, merge)
     except Exception as e:
         log.warning(f"CoinGecko cache save failed: {e}")
 
 
-
-
-
 def _get_cached(key: str) -> Optional[Any]:
-    """Get cached value if still valid"""
-    if not _cache_loaded:
-        _load_cache()
-    
-    entry = _cache.get(key)
-    if entry:
-        age = time.time() - entry.get("timestamp", 0)
-        if age < CACHE_TTL_SECONDS:
-            return entry.get("data")
-        else:
-            del _cache[key]
-            _save_cache()
-    return None
+    """Get cached value if still valid. Reads fresh disk state
+    under the lock; an expired or corrupt entry is evicted in the
+    same read-modify-write, distinct keys written by other
+    processes are never lost (round 11 A1)."""
+    global _cache, _cache_loaded
+    now = time.time()
+
+    def resolve(state):
+        entry = state.get(key)
+        if entry is None:
+            return (NO_WRITE, None)
+        age = now - entry["timestamp"]
+        if 0 <= age < CACHE_TTL_SECONDS:
+            return (NO_WRITE, entry["data"])
+        del state[key]
+        return None
+
+    try:
+        result = update_state(CACHE_FILE, _sanitise_cache, resolve)
+    except Exception as e:
+        log.warning(f"CoinGecko cache read failed: {e}")
+        return None
+    _cache_loaded = True
+    return result
 
 
 def _set_cache(key: str, data: Any):
-    """Store value in cache"""
-    _cache[key] = {
-        "data": data,
-        "timestamp": time.time()
-    }
-    _save_cache()
+    """Store value in cache (locked read-modify-write)."""
+    global _cache, _cache_loaded
+    entry = {"data": data, "timestamp": time.time()}
+
+    def store(state):
+        state[key] = entry
+        return dict(state)
+
+    try:
+        _cache = update_state(CACHE_FILE, _sanitise_cache, store)
+    except Exception as e:
+        log.warning(f"CoinGecko cache save failed: {e}")
+        _cache[key] = entry
+    _cache_loaded = True
 
 
 def _rate_limit():

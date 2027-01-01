@@ -1,26 +1,26 @@
 {
- "good": [
-  {
-   "post": "$DUNE moved 0.4% on volume about a third of its usual pace, closing near the middle of its range. nothing in the session asks for attention, and forcing a story onto it would say more about the storyteller. some days the tape just declines to perform.",
-   "why": "Shrug: quiet tape stated plainly, one figure, no forced narrative."
-  },
-  {
-   "post": "$WREN drifted 0.6% lower while participation faded to well under half its recent average. neither side showed up with any conviction, and the price barely registered the absence. a market can be open all day and still say almost nothing.",
-   "why": "Shrug: absence as the observation, tersirat."
-  },
-  {
-   "post": "$MOSS ended 0.2% higher after spending the whole session inside a narrow range. volume came in light, the extremes went untested, and the close landed where the open left it. not every session contains a signal, and this one is honest about it.",
-   "why": "Shrug: contrast between open market and no signal."
-  }
- ],
- "bad": [
-  {
-   "post": "$DUNE did almost nothing today, drifting 0.4% on thin volume, and $DUNE closed near the middle of its range. $DUNE looks set to stay quiet until participation returns, and $DUNE holders have little to do but wait. the seven-day average says volume is still fading. nothing here is worth watching yet.",
-   "why": "Cashtag repeated four times and seven-day template phrasing."
-  },
-  {
-   "post": "wait, $DUNE barely moved at all, drifting just 0.4% on thin volume through the whole session. let me think about what that means for the next move and whether buyers are quietly loading. the range is tight and something has to give eventually. a breakout feels close from here.",
-   "why": "Reasoning leak opener plus an invented breakout expectation."
-  }
- ]
+  "good": [
+    {
+      "post": "$DUNE doing almost nothing, honestly, is the entire observation here: up 0.4% on volume well under its usual pace, closing mid-range. nothing in the session asks for attention, and forcing a story onto it would say more about the storyteller. some days the tape just declines to perform.",
+      "why": "Shrug: quiet tape stated plainly, one figure, no forced narrative."
+    },
+    {
+      "post": "$WREN barely registering the absence of either side is a quiet kind of honesty: down 0.6% while participation faded well under its recent average. neither side showed up with any conviction at all. a market can be open all day and still say almost nothing.",
+      "why": "Shrug: absence as the observation, tersirat."
+    },
+    {
+      "post": "$MOSS ending where it started, extremes untested, contains no signal and admits it plainly: up 0.2% after a session inside a narrow range. volume came in light and the close landed where the open left it. not every session needs a story forced onto it.",
+      "why": "Shrug: contrast between open market and no signal."
+    }
+  ],
+  "bad": [
+    {
+      "post": "$DUNE did almost nothing today, drifting 0.4% on thin volume, and $DUNE closed near the middle of its range. $DUNE looks set to stay quiet until participation returns, and $DUNE holders have little to do but wait. the seven-day average says volume is still fading. nothing here is worth watching yet.",
+      "why": "Cashtag repeated four times and seven-day template phrasing."
+    },
+    {
+      "post": "wait, $DUNE barely moved at all, drifting just 0.4% on thin volume through the whole session. let me think about what that means for the next move and whether buyers are quietly loading. the range is tight and something has to give eventually. a breakout feels close from here.",
+      "why": "Reasoning leak opener plus an invented breakout expectation."
+    }
+  ]
 }

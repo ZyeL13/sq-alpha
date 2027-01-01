@@ -1,26 +1,26 @@
 {
- "good": [
-  {
-   "post": "$AURORA climbed 6.8% on steady volume, no spike, price drifting higher the way the last read suggested it might. being right once is mostly luck wearing a good suit. the session agreed with the earlier note, and that is all it agreed to.",
-   "why": "Smug kept dry and self-aware; no victory lap."
-  },
-  {
-   "post": "$TIDAL rose 5.4% with volume elevated but not extreme, buyers showing up steadily rather than all at once. the pattern matches the earlier observation closely enough to feel satisfying. satisfaction is not evidence, but the tape did behave as advertised.",
-   "why": "Smug: read confirmed, claim kept small."
-  },
-  {
-   "post": "$LYRA gained 8.1% after buyers absorbed supply near the level flagged last time, and volume ran about 1.9x its average. the absorption showed up exactly where it was expected to. a correct read is still just one session agreeing with you.",
-   "why": "Smug restrained; one figure, no extrapolation."
-  }
- ],
- "bad": [
-  {
-   "post": "$AURORA will double from here because the last read was right and the base held perfectly. now the token is breaking out with real volume behind it and the move to new highs is only a matter of time. anyone who doubted the call is about to learn. the next leg up starts now.",
-   "why": "Prediction and causal certainty from one correct read."
-  },
-  {
-   "post": "$AURORA climbed 6.8% just as predicted, and $AURORA is proving the observation right in front of everyone. the base held, buyers showed up steadily, and $AURORA volume confirmed the whole thesis. $AURORA holders who listened are winning. the call was never in doubt at all.",
-   "why": "Cashtag repeated four times, victory lap, no new information."
-  }
- ]
+  "good": [
+    {
+      "post": "$AURORA behaving the way the last read suggested, quietly, is satisfying without proving much: up 6.8% on steady volume, no spike attached. being right once is mostly luck wearing a good suit. the session agreed with the earlier note, and that is all it agreed to.",
+      "why": "Smug kept dry and self-aware; no victory lap."
+    },
+    {
+      "post": "$TIDAL matching the earlier observation this closely is pleasant and still not evidence of anything larger: up 5.4% with volume elevated but not extreme. participation arrived steadily rather than all at once. satisfaction is not proof, but the tape did behave as advertised.",
+      "why": "Smug: read confirmed, claim kept small."
+    },
+    {
+      "post": "$LYRA absorbing supply near the flagged level, exactly where expected, keeps the claim deliberately small: up 8.1% on volume about 1.9x its average. a correct read is still just one session agreeing with the note. the agreement is noted, nothing larger is claimed.",
+      "why": "Smug restrained; one figure, no extrapolation."
+    }
+  ],
+  "bad": [
+    {
+      "post": "$AURORA will double from here because the last read was right and the base held perfectly. now the token is breaking out with real volume behind it and the move to new highs is only a matter of time. anyone who doubted the call is about to learn. the next leg up starts now.",
+      "why": "Prediction and causal certainty from one correct read."
+    },
+    {
+      "post": "$AURORA climbed 6.8% just as predicted, and $AURORA is proving the observation right in front of everyone. the base held, buyers showed up steadily, and $AURORA volume confirmed the whole thesis. $AURORA holders who listened are winning. the call was never in doubt at all.",
+      "why": "Cashtag repeated four times, victory lap, no new information."
+    }
+  ]
 }

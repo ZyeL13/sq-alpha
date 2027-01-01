@@ -1,26 +1,26 @@
 {
- "good": [
-  {
-   "post": "$VOLT surged 34.6% in a single day on volume more than 10x its daily average. prints like that usually arrive with a headline attached, and this one arrived alone. the size is documented, the reason is not, and that gap is the whole story.",
-   "why": "Disbelief at scale; cause explicitly unwritten, two figures."
-  },
-  {
-   "post": "$ZEPH jumped 27.8% while turnover ran about 7.4x its recent average, a combination that reads like a data error until it settles. it settled. what the session cannot explain is who needed to transact that urgently, or why today was the day.",
-   "why": "Disbelief: extreme print, unanswered who/why."
-  },
-  {
-   "post": "$ONYX climbed 41.2% while the wider market barely moved, and volume printed near 9x its usual norm. moves that large, that fast, usually belong to a different kind of day entirely. this one happened on an ordinary one, which is the part that does not fit.",
-   "why": "Disbelief via market contrast; no invented catalyst."
-  }
- ],
- "bad": [
-  {
-   "post": "i need to find out what drove $VOLT up 34.6% today, because a move that big on 10x volume does not happen without a reason. let me check the volume print and think about who is behind it. there must be news somewhere explaining this. the answer will tell us where it goes next.",
-   "why": "Reasoning leak as the post, plus causal demand the data cannot support."
-  },
-  {
-   "post": "$VOLT is exploding because whale accumulation finally showed itself, up 34.6% on 10x volume. smart money loaded for weeks and now the breakout is real and confirmed. this is the start of a much larger run toward new highs. anyone waiting for a dip will miss it.",
-   "why": "Invented whale cause, hype, prediction."
-  }
- ]
+  "good": [
+    {
+      "post": "$VOLT printing a move that size with no headline attached is the part that does not sit right: up 34.6% on volume more than 10x its daily average. prints like that usually arrive with a reason in plain sight. the size is documented, the reason is not, and that gap is the story.",
+      "why": "Disbelief at scale; cause explicitly unwritten, two figures."
+    },
+    {
+      "post": "$ZEPH reading like a data error until it settled is still hard to take at face value: up 27.8% while turnover ran about 7.4x its recent average. it settled. what the session cannot explain is the urgency, or why today was the day.",
+      "why": "Disbelief: extreme print, unanswered who/why."
+    },
+    {
+      "post": "$ONYX doing that on an ordinary market day is the mismatch worth staring at: up 41.2% while the wider market barely moved, volume near 9x its usual norm. moves that large, that fast, usually belong to a different kind of day entirely. this one happened on a calm one.",
+      "why": "Disbelief via market contrast; no invented catalyst."
+    }
+  ],
+  "bad": [
+    {
+      "post": "i need to find out what drove $VOLT up 34.6% today, because a move that big on 10x volume does not happen without a reason. let me check the volume print and think about who is behind it. there must be news somewhere explaining this. the answer will tell us where it goes next.",
+      "why": "Reasoning leak as the post, plus causal demand the data cannot support."
+    },
+    {
+      "post": "$VOLT is exploding because whale accumulation finally showed itself, up 34.6% on 10x volume. smart money loaded for weeks and now the breakout is real and confirmed. this is the start of a much larger run toward new highs. anyone waiting for a dip will miss it.",
+      "why": "Invented whale cause, hype, prediction."
+    }
+  ]
 }

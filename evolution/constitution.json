@@ -2,7 +2,7 @@
   "version": 1,
   "note": "SHA-256 of the persona constitution. Regenerate only with an explicit human decision (init --force) after an intentional change to a frozen file.",
   "frozen": {
-    "generators/quality_gate.py": "c0f0031c826da3f2f7a857c97f6a393a8d12e851d80dc6d5fbd4b4f15820ba4e",
+    "generators/quality_gate.py": "c9b460edeecb93d83fdf3b80f3daf8b046388cc6dae48d516a9accb7823ba8fa",
     "generators/shortpost.py": "767ee7e2fdf983f4a6f3d90224963891ec1f501ce29bd9ac647e49ae15971653",
     "generators/notes.py": "b49ac0b718aa5169250241472c8596f1fe76f310003dfc1472359edd7efcc7f0",
     "generators/json_validate.py": "286bb78727eab22b3bd1c21c6d8606b4d7d27fc2767e78cc80f3e658366feee0",
