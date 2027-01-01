@@ -195,7 +195,9 @@ def test_validator_unchanged_on_ship_leg_posts():
 def test_validator_unchanged_on_iter1_articles():
     """The 4 passing iter1 fixture articles still collect no
     failures — including COMP, whose 'favors a bearish account'
-    the new prompt bans but no gate catches yet."""
+    the new prompt bans but no gate catches yet. Sole exception
+    since 1 Jan 2027: the em-dash gate reports RWUSD's opening,
+    a verbatim record that predates the ban."""
     from generators.json_validate import collect_article_failures
 
     stems = ("bullish_breakout_ALGO", "bearish_collapse_COMP",
@@ -206,7 +208,10 @@ def test_validator_unchanged_on_iter1_articles():
         pack = json.loads(
             (PACK_DIR / f"{stem}_pack_used.json").read_text())
         failures = collect_article_failures(article, pack["facts"], pack)
-        assert failures == [], f"{stem}: {failures}"
+        if stem == "sideways_accumulation_RWUSD":
+            assert failures == [("em_dash:opening", "1", "opening")]
+        else:
+            assert failures == [], f"{stem}: {failures}"
     # The gap itself, documented: the soft-ranking variant is
     # present in the COMP text and uncaught by the gates.
     comp = json.loads(

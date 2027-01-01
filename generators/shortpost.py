@@ -123,7 +123,9 @@ from generators.content_brain import shortpost_brain_block as \
     _shortpost_brain_block
 from generators.notes import insert_ticker
 from generators.quality_gate import (
+    em_dash_reason,
     find_causal_claim,
+    find_em_dash_issue,
     find_slop_issue,
     has_editorial_violation,
     is_reasoning_leak,
@@ -251,10 +253,11 @@ OPENING_BAN_PHRASES = {
     "verb": "a bare verb",
     "other_noun": "a plain noun subject",
 }
-# The em dash (U+2014) reads as slop — hard-banned from model
-# output (8 Dec 2026). Scope is the em dash ONLY: the hyphen "-"
-# and en dash "–" (U+2013) are not banned. The ban covers the
-# reply, never the prompt text (the DATA heading uses an em dash).
+# The em dash (U+2014) reads as slop, hard-banned from model
+# output (8 Dec 2026; extended to every publish path and its
+# substitutes 1 Jan 2027, see quality_gate.find_em_dash_issue).
+# The plain hyphen "-" and a numeric-range en dash stay legal.
+# The ban covers the reply, never the prompt text.
 EM_DASH = "—"
 # Short-post provider order (8 Dec 2026): DeepSeek first
 # (thinking OFF), Luna, then Groq. Articles never see this list
@@ -1043,8 +1046,9 @@ def validate_shortpost(post, symbol, token=None, snapshot=None,
     # retry hints. The em-dash ban covers the reply only — the
     # prompt text is never checked. Word count is on the body
     # (ticker excluded).
-    if EM_DASH in text:
-        return False, "em_dash"
+    dash = find_em_dash_issue(text)
+    if dash:
+        return False, em_dash_reason(dash)
     words = body.split()
     # Minimalist floor 18 (rebuild spec §5.2): only with the
     # angle assigned AND REBUILD_ANGLES on; otherwise 25 exactly
