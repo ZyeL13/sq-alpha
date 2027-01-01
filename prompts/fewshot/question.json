@@ -1,26 +1,26 @@
 {
- "good": [
-  {
-   "post": "$LUMEN gained 7.9% on volume about 2.2x its average while BTC barely moved at all. so what exactly changed hands today, and why did it need to change hands all at once? the session answers the first half with numbers and leaves the second half open.",
-   "why": "Question: one concrete question from the data, cause unwritten."
-  },
-  {
-   "post": "$VERA traded volume about 3.1x its recent average and price moved only 0.9% through the whole session. that much turnover for that little movement means someone was met, every time, by someone else. who was absorbing it, and at what point do they stop?",
-   "why": "Question: heavy volume, no movement, absorber unknown."
-  },
-  {
-   "post": "$ATLAS fell 6.4% on volume roughly 1.6x its average while the rest of the market stayed flat. a drop that specific, on a day that calm, usually has an address. the record shows the size of the exit but not whose it was.",
-   "why": "Question implied by specificity; no invented seller."
-  }
- ],
- "bad": [
-  {
-   "post": "$LUMEN is breaking out on 2.2x volume, so buy now before it runs past the highs. the setup is clear, the volume confirms the move, and waiting will only mean paying more later. momentum like this rarely gives second chances to late entries. get positioned while it is still early.",
-   "why": "Buy advice and prediction dressed as analysis."
-  },
-  {
-   "post": "$LUMEN will double from here because demand is clearly building and volume already runs 2.2x the average. the price is climbing, the path is open, and holders are about to be rewarded for patience. anyone selling here is making a mistake. the next leg is a matter of time.",
-   "why": "Causal claim plus guaranteed outcome."
-  }
- ]
+  "good": [
+    {
+      "post": "$LUMEN changing hands all at once, with BTC barely moving, raises the obvious question: up 7.9% on volume about 2.2x its average. so what exactly changed today, and why did it need to change all at once? the session answers with numbers and leaves the rest open.",
+      "why": "Question: one concrete question from the data, cause unwritten."
+    },
+    {
+      "post": "$VERA printing that much turnover for that little movement is the puzzle the session leaves behind: volume about 3.1x its recent average, price up only 0.9%. turnover that heavy usually moves something. what was being absorbed, and at what point does the absorption stop?",
+      "why": "Question: heavy volume, no movement, absorber unknown."
+    },
+    {
+      "post": "$ATLAS falling that specifically on a day that calm usually has an address attached: down 6.4% on volume roughly 1.6x its average while the market stayed flat. the record shows the size of the exit but not whose it was. specificity without a name is its own kind of clue.",
+      "why": "Question implied by specificity; no invented seller."
+    }
+  ],
+  "bad": [
+    {
+      "post": "$LUMEN is breaking out on 2.2x volume, so buy now before it runs past the highs. the setup is clear, the volume confirms the move, and waiting will only mean paying more later. momentum like this rarely gives second chances to late entries. get positioned while it is still early.",
+      "why": "Buy advice and prediction dressed as analysis."
+    },
+    {
+      "post": "$LUMEN will double from here because demand is clearly building and volume already runs 2.2x the average. the price is climbing, the path is open, and holders are about to be rewarded for patience. anyone selling here is making a mistake. the next leg is a matter of time.",
+      "why": "Causal claim plus guaranteed outcome."
+    }
+  ]
 }

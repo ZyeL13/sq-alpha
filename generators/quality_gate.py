@@ -217,6 +217,17 @@ def is_reasoning_leak(content: str) -> bool:
     return True
 
 
+# Explicit buy/sell advice and guaranteed-outcome prediction
+# (round 11 B-R11-3): the shortpost gate already bans this class,
+# but validate_post (JSON pool path) let "buy now" / "will double"
+# through. Word-boundary matched so "buyers" stays legal.
+_ADVICE_PREDICTION_RE = re.compile(
+    r"\b(buy now|buy the dip|sell now|get positioned|"
+    r"get in (?:while|before|now|early)|will double|will triple|"
+    r"matter of time)\b",
+    re.IGNORECASE)
+
+
 def has_editorial_violation(content: str) -> str | None:
     """Editorial v2 check: reject template habits and hype phrases.
 
@@ -230,6 +241,9 @@ def has_editorial_violation(content: str) -> str | None:
     for phrase in EDITORIAL_FORBIDDEN:
         if phrase in lowered:
             return phrase
+    advice = _ADVICE_PREDICTION_RE.search(content)
+    if advice:
+        return advice.group(0).lower()
     return None
 
 

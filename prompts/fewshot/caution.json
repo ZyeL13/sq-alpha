@@ -1,26 +1,26 @@
 {
- "good": [
-  {
-   "post": "$PRISM gained 13.8% and sits near the top of its 24-hour range, but volume faded through the final hours even as price pushed higher. a stretched move can stretch further, and sometimes does. the part worth noting is how much lighter the evidence got near the top.",
-   "why": "Caution: price up, participation thinning, no reversal call."
-  },
-  {
-   "post": "$COBALT climbed 9.7% while volume fell below its recent average, leaving the token near its range high on thinning participation. that combination has carried moves before and ended them before. the chart shows the altitude, not how much fuel is left.",
-   "why": "Caution: two-way reading, image from altitude relation."
-  },
-  {
-   "post": "$JASPER gained 15.2% across two sessions and closed well off its peak, with the pace of the move running ahead of its volume. tired is not the same as finished, and stretched setups have embarrassed cautious reads before. still, the strain is visible in the print.",
-   "why": "Caution without prediction; strain observed, outcome open."
-  }
- ],
- "bad": [
-  {
-   "post": "$PRISM is about to explode and smart money is positioning for the next leg up. hidden accumulation is building under the surface while price grinds toward the top of its range. the tape says this breakout is only getting started. early spotters will be rewarded when volume follows.",
-   "why": "Hype and forbidden phrases: smart money, hidden accumulation, the tape says."
-  },
-  {
-   "post": "$PRISM is pushing toward the top of its range on strong volume, so buy now before it breaks out. momentum is building, the setup looks ready, and waiting means chasing a higher price later. get in while it is still near the highs. this entry will not stay available for long.",
-   "why": "Explicit buy advice at the range top."
-  }
- ]
+  "good": [
+    {
+      "post": "$PRISM near the top of its range with the evidence thinning out is the part that sticks: up 13.8% while volume faded through the final hours. a stretched move can stretch further, and sometimes does. the altitude is documented, the support under it less so.",
+      "why": "Caution: price up, participation thinning, no reversal call."
+    },
+    {
+      "post": "$COBALT at its range high on thinning participation reads less like strength than altitude: up 9.7% while volume fell below its recent average. that combination has carried moves before and ended them before. the chart shows the height, not how much fuel is left.",
+      "why": "Caution: two-way reading, image from altitude relation."
+    },
+    {
+      "post": "$JASPER closing well off its peak after running ahead of its volume is a tired shape, not a finished one: up 15.2% across the session. stretched setups have embarrassed cautious reads before. still, the strain is visible in the print.",
+      "why": "Caution without prediction; strain observed, outcome open."
+    }
+  ],
+  "bad": [
+    {
+      "post": "$PRISM is about to explode and smart money is positioning for the next leg up. hidden accumulation is building under the surface while price grinds toward the top of its range. the tape says this breakout is only getting started. early spotters will be rewarded when volume follows.",
+      "why": "Hype and forbidden phrases: smart money, hidden accumulation, the tape says."
+    },
+    {
+      "post": "$PRISM is pushing toward the top of its range on strong volume, so buy now before it breaks out. momentum is building, the setup looks ready, and waiting means chasing a higher price later. get in while it is still near the highs. this entry will not stay available for long.",
+      "why": "Explicit buy advice at the range top."
+    }
+  ]
 }

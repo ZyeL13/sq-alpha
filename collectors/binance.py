@@ -1,12 +1,13 @@
 # collectors/binance.py
+import threading
 import time
 import requests
 import os
 import certifi
 from typing import List, Dict, Any
 from config import STABLE_BLACKLIST, FIRST_SEEN_FILE
-from storage.atomic_json import atomic_write_json, load_json_strict
-from storage.state_lock import state_lock
+from storage.cache_state import NO_WRITE, read_state, update_state, \
+    valid_timestamp
 import logging_config
 
 TERMUX_CERT = "/data/data/com.termux/files/usr/etc/tls/cert.pem"
@@ -29,27 +30,57 @@ _first_seen_cache = {}
 _FIRST_SEEN_FILE = FIRST_SEEN_FILE
 
 
+def _sanitise_first_seen(data, now=None):
+    """Keep only well-formed entries: dict with a finite, non-future
+    first_seen. A foreign/corrupt entry is a miss (dropped), never
+    a crash repeated every collector cycle (round 11 A2)."""
+    clean = {}
+    for key, entry in data.items():
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            continue
+        stamp = valid_timestamp(entry.get("first_seen"), now=now)
+        if stamp is None:
+            continue
+        clean[key] = {
+            "symbol": entry.get("symbol") if isinstance(
+                entry.get("symbol"), str) else key,
+            "first_seen": stamp,
+            "full_symbol": entry.get("full_symbol") if isinstance(
+                entry.get("full_symbol"), str) else key,
+        }
+    return clean
+
+
 def load_first_seen_cache():
-    """Load first seen cache from disk (strict parse; corrupt or
-    missing reads as empty, ages then restart from first sight)."""
+    """Load first_seen from disk (sanitised; corrupt reads empty)."""
     global _first_seen_cache
     try:
-        with state_lock(_FIRST_SEEN_FILE):
-            data = load_json_strict(_FIRST_SEEN_FILE)
-        _first_seen_cache = data if isinstance(data, dict) else {}
-    except FileNotFoundError:
-        _first_seen_cache = {}
+        _first_seen_cache = read_state(
+            _FIRST_SEEN_FILE, _sanitise_first_seen)
     except Exception as e:
         logger.warning(f"first_seen cache unreadable: {e}")
         _first_seen_cache = {}
 
 
 def save_first_seen_cache():
-    """Persist first_seen atomically under the shared state lock:
-    a crash mid-write used to tear the file and reset every age."""
+    """Persist first_seen as a locked read-modify-write merge: keys
+    another process wrote (or this process never loaded) survive,
+    and per key the earliest first_seen wins. A bare save of the
+    in-memory dict used to clobber the disk (round 11 A1)."""
+    global _first_seen_cache
+    snapshot = _sanitise_first_seen(dict(_first_seen_cache))
+
+    def merge(state):
+        for key, entry in snapshot.items():
+            current = state.get(key)
+            if current is None or \
+                    entry["first_seen"] < current["first_seen"]:
+                state[key] = entry
+        return dict(state)
+
     try:
-        with state_lock(_FIRST_SEEN_FILE):
-            atomic_write_json(_FIRST_SEEN_FILE, _first_seen_cache)
+        _first_seen_cache = update_state(
+            _FIRST_SEEN_FILE, _sanitise_first_seen, merge)
     except Exception as e:
         logger.warning(f"first_seen cache save failed: {e}")
 
@@ -60,27 +91,40 @@ def get_token_age_hours(symbol: str, full_symbol: str) -> float:
     Uses first_seen cache for newly detected tokens.
     """
     global _first_seen_cache
-    
-    if not _first_seen_cache:
-        load_first_seen_cache()
-    
     now = time.time()
     key = full_symbol
-    
-    if key not in _first_seen_cache:
-        _first_seen_cache[key] = {
+
+    # Fast path: a valid in-memory entry is immutable (first_seen
+    # never moves later), so its age needs no disk round-trip.
+    entry = _sanitise_first_seen(
+        {key: _first_seen_cache.get(key)}, now=now).get(key)
+    if entry is not None:
+        return max(0.0, (now - entry["first_seen"]) / 3600)
+
+    # Miss (absent or corrupt): locked read-modify-write against
+    # fresh disk state, so a key another process just recorded is
+    # found instead of overwritten, and distinct keys all survive.
+    def resolve(state):
+        current = state.get(key)
+        if current is not None:
+            return (NO_WRITE,
+                    max(0.0, (now - current["first_seen"]) / 3600))
+        state[key] = {
             "symbol": symbol,
             "first_seen": now,
-            "full_symbol": full_symbol
+            "full_symbol": full_symbol,
         }
-        save_first_seen_cache()
-        return 0
-    
-    first_seen = _first_seen_cache[key].get("first_seen", now)
-    age_seconds = now - first_seen
-    age_hours = age_seconds / 3600
-    
-    return age_hours
+        return 0.0
+
+    try:
+        age = update_state(_FIRST_SEEN_FILE, _sanitise_first_seen,
+                           resolve)
+    except Exception as e:
+        logger.warning(f"first_seen cache update failed: {e}")
+        return 0.0
+    # Refresh the mirror so later fast paths see merged state.
+    load_first_seen_cache()
+    return age
 
 
 def fetch_binance_tickers(retries: int = 3) -> List[Dict[str, Any]]:
@@ -196,30 +240,47 @@ def fetch_all_binance(limit: int = None) -> List[Dict[str, Any]]:
 
 _new_listings_cache = {"at": 0.0, "value": set()}
 NEW_LISTINGS_TTL_SECONDS = 3600
+# On fetch error the stale value is served, but not forever: past
+# this age it reads as unknown (empty) instead of a frozen list.
+NEW_LISTINGS_STALE_MAX_SECONDS = 4 * NEW_LISTINGS_TTL_SECONDS
+_new_listings_lock = threading.Lock()
 
 
 def fetch_new_listings() -> set:
     """Last-30 USDT symbols from exchangeInfo, cached 1h.
 
     exchangeInfo is a multi-MB payload; the collector cycle used to
-    refetch it every round. On error the stale cached value is
-    returned instead of an empty set."""
+    refetch it every round. An empty result is cached too (the old
+    truthiness check refetched every cycle), concurrent callers
+    share one fetch instead of stampeding, and on error the stale
+    cached value is returned only within a bounded stale window."""
     now = time.time()
-    if _new_listings_cache["value"] and \
+    if _new_listings_cache["at"] and \
             now - _new_listings_cache["at"] < NEW_LISTINGS_TTL_SECONDS:
         return set(_new_listings_cache["value"])
-    url = "https://data-api.binance.vision/api/v3/exchangeInfo?permissions=SPOT"
-    try:
-        resp = requests.get(url, timeout=60, verify=_VERIFY)  # 60s, file besar
-        resp.raise_for_status()
-        data = resp.json()
-        all_usdt = [
-            s['symbol'] for s in data['symbols']
-            if s['symbol'].endswith('USDT') and s['status'] == 'TRADING'
-        ]
-        value = set(all_usdt[-30:])
-        _new_listings_cache.update(at=now, value=value)
-        return set(value)
-    except Exception as e:
-        logger.error(f"ExchangeInfo error: {e}")
-        return set(_new_listings_cache["value"])
+    with _new_listings_lock:
+        # Re-check inside the lock: another thread may have just
+        # refreshed while this one waited.
+        now = time.time()
+        if _new_listings_cache["at"] and \
+                now - _new_listings_cache["at"] < NEW_LISTINGS_TTL_SECONDS:
+            return set(_new_listings_cache["value"])
+        url = "https://data-api.binance.vision/api/v3/exchangeInfo?permissions=SPOT"
+        try:
+            resp = requests.get(url, timeout=60, verify=_VERIFY)  # 60s, file besar
+            resp.raise_for_status()
+            data = resp.json()
+            all_usdt = [
+                s['symbol'] for s in data['symbols']
+                if s['symbol'].endswith('USDT') and s['status'] == 'TRADING'
+            ]
+            value = set(all_usdt[-30:])
+            _new_listings_cache.update(at=now, value=value)
+            return set(value)
+        except Exception as e:
+            logger.error(f"ExchangeInfo error: {e}")
+            if _new_listings_cache["at"] and now - \
+                    _new_listings_cache["at"] < \
+                    NEW_LISTINGS_STALE_MAX_SECONDS:
+                return set(_new_listings_cache["value"])
+            return set()
