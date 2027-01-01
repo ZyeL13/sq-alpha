@@ -348,6 +348,61 @@ def find_causal_claim(content: str,
     return None
 
 
+# Em-dash gate (1 Jan 2027, zyel: "Buat em dash jadi
+# terlarang"). The shortpost path banned U+2014 since 8 Dec
+# 2026, but validate_note / validate_post / validate_longform
+# and the article JSON gates never did, so a pool draft could
+# still publish one (fewshot fixture, 1 Jan 2027). One helper,
+# wired into every validator that can reach publish, same
+# pattern as find_slop_issue / find_causal_claim.
+#
+# Banned, as sentence-dash substitutes: the em dash U+2014 and
+# horizontal bar U+2015 anywhere; the en dash U+2013 anywhere
+# except between two digits, where it is a numeric range
+# ("24–36h" stays legal); and the double hyphen "--" used as
+# a dash (next to a letter or space), the typewriter em dash.
+# The plain hyphen is never banned: "well-known", "-5%", and
+# "24-36h" all pass.
+_EM_DASH_CHARS = ("—", "―")
+_EN_DASH = "–"
+_DOUBLE_HYPHEN_RE = re.compile(r"(?<=[A-Za-z\s])--(?=[A-Za-z\s])")
+
+
+def find_em_dash_issue(content: str) -> str | None:
+    """Return the banned dash variant, or None when clean.
+
+    "em_dash" for U+2014/U+2015, "en_dash" for a non-range
+    U+2013, "double_hyphen" for "--" as a sentence dash.
+    """
+    if not content:
+        return None
+    if any(ch in content for ch in _EM_DASH_CHARS):
+        return "em_dash"
+    for m in re.finditer(_EN_DASH, content):
+        before = content[m.start() - 1] if m.start() > 0 else ""
+        after = content[m.end():m.end() + 2]
+        # Numeric range, not a sentence dash: "24–36h",
+        # "$0.019–$0.047".
+        if before.isdigit() and re.match(r"\$?\d", after):
+            continue
+        return "en_dash"
+    if _DOUBLE_HYPHEN_RE.search(content):
+        return "double_hyphen"
+    return None
+
+
+def em_dash_reason(variant: str) -> str:
+    """Validator reason for a banned dash, doubling as the
+    retry hint the generation loops feed back to the model.
+    The plain em dash keeps the historical bare "em_dash"
+    reason the shortpost tests and hints pin."""
+    if variant == "em_dash":
+        return "em_dash"
+    return (f"em_dash:{variant} (the em dash and its "
+            "substitutes are banned; rewrite with a comma, "
+            "a period, or the word \"and\")")
+
+
 def has_double_symbol(content: str, symbol: str) -> bool:
     """Check if symbol appears more than twice"""
     if not content or not symbol:
@@ -533,6 +588,10 @@ def validate_post(content: str, symbol: str = None) -> tuple[bool, str]:
     if causal:
         return False, f"Causal claim: {causal}"
 
+    dash = find_em_dash_issue(content)
+    if dash:
+        return False, em_dash_reason(dash)
+
     if len(content) < 100:
         return False, "Content too short"
 
@@ -602,6 +661,10 @@ def validate_longform(title: str, content: str, symbol: str = None) -> tuple[boo
     slop = find_slop_issue(content)
     if slop:
         return False, f"Slop violation: {slop}"
+
+    dash = find_em_dash_issue(title) or find_em_dash_issue(content)
+    if dash:
+        return False, em_dash_reason(dash)
 
     content = re.sub(r'\$([A-Z]+)[\'"]?s\b', r'$\1', content)
 

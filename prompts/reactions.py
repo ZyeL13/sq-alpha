@@ -36,12 +36,12 @@ REACTIONS = {
     ),
     "dejavu": (
         "Open with dry recognition: this token has done this before. "
-        "The pattern repeating is the hook — name what is repeating "
+        "The pattern repeating is the hook, name what is repeating "
         "and how this time compares, without pretending the outcome "
         "is already decided."
     ),
     "shrug": (
-        "Open by saying plainly that not much happened — and mean it. "
+        "Open by saying plainly that not much happened, and mean it. "
         "A quiet tape is the observation, not a failure of one. Lead "
         "with the calmest true statement the data supports, then the "
         "one number worth noting."
@@ -53,7 +53,7 @@ REACTIONS = {
         "hard to take at face value."
     ),
     "question": (
-        "Open with the one specific question the data raises — the "
+        "Open with the one specific question the data raises, the "
         "thing a reader would want answered before anything else. The "
         "question must name something concrete from the data, never a "
         "generic question about what happens next."
@@ -66,14 +66,14 @@ REACTIONS = {
     ),
     "caution": (
         "Open with a warning read: something about this setup looks "
-        "stretched — price at a range edge, a move running ahead of "
+        "stretched, price at a range edge, a move running ahead of "
         "participation, or follow-through that has not arrived. State "
         "the stretch plainly, without telling readers what to do."
     ),
     "smug": (
         "Open with quiet satisfaction: the last read on this token "
         "played out. The satisfaction is in the observation landing, "
-        "never at a reader's expense — no gloating, no told-you-so. "
+        "never at a reader's expense, no gloating, no told-you-so. "
         "Name what played out and what the data shows now."
     ),
 }
@@ -251,7 +251,7 @@ def _pick_from_deck(deck: "list[str]", token: dict,
     `exclude` (the last recorded reaction) while alternatives exist;
     falls back to the last non-excluded name, then to the last name
     overall when the deck holds only the excluded one. Pure selection
-    — the caller pops the returned name from the deck."""
+   , the caller pops the returned name from the deck."""
     for name in reversed(deck):
         if name != exclude and trigger_matches(name, token, memory):
             return name

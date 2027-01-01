@@ -66,10 +66,13 @@ def test_pyr_attempt1_collects_exactly_three_failures():
 
 
 def test_cream_attempt1_collects_exactly_four_failures():
-    """CREAM attempt 1 under all ten gates (see the module note: the
-    audit's 2-failure figure ran only four gates)."""
+    """CREAM attempt 1 under all gates (see the module note: the
+    audit's 2-failure figure ran only four gates). The em-dash
+    gate (1 Jan 2027) adds its two field failures up front."""
     assert collect_article_failures(
         CREAM_ATTEMPT_1, CREAM_PACK["facts"], CREAM_PACK) == [
+        ("em_dash:opening", "1", "opening"),
+        ("em_dash:unwritten", "1", "unwritten"),
         ("mechanical_opening", "1", "opening"),
         ("headline_all_caps", "5", "headline"),
         ("cross_section_restatement:opening", "1", "opening"),
@@ -87,7 +90,7 @@ def test_wrapper_returns_first_failure_only():
         False, "mechanical_opening", "1")
     assert validate_article_json(
         CREAM_ATTEMPT_1, CREAM_PACK["facts"], CREAM_PACK) == (
-        False, "mechanical_opening", "1")
+        False, "em_dash:opening", "1")
 
 
 def test_passing_article_collects_empty_and_wrapper_passes():

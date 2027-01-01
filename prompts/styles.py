@@ -485,7 +485,7 @@ STYLE_GUIDANCE = {
     "contrarian": (
         "CONTRARIAN VIEW. The tape contradicts the prevailing story. Name "
         "the story, show the specific evidence against it, and say what "
-        "would prove the story right after all — in words only, no "
+        "would prove the story right after all, in words only, no "
         "numbers: never compute a gap, never restate the volume ratio "
         "as a percent, never invent a threshold. Every number must be "
         "copied verbatim from the SNAPSHOT."
@@ -496,7 +496,7 @@ STYLE_GUIDANCE = {
     ),
     "dry_humor": (
         "DRY HUMOR. One dry, observational line about an absurd market "
-        "moment, then the analysis. Humor is secondary — never the whole post."
+        "moment, then the analysis. Humor is secondary, never the whole post."
     ),
 }
 
@@ -549,7 +549,7 @@ def _anomaly(token, scores=None) -> float:
 
 
 def select_editorial_style(token, scores=None) -> str:
-    """Pick the editorial style from the token's own data — never a draw.
+    """Pick the editorial style from the token's own data, never a draw.
 
     Deterministic priority, first match wins:
     1. data_observation — a real anomaly: anomaly score >= 0.7, or
@@ -762,7 +762,7 @@ OPENING_ANGLES = {
         "whichever pair disagrees most."
     ),
     "question": (
-        "Open with the one question the data raises — the thing a "
+        "Open with the one question the data raises, the thing a "
         "reader would want answered before anything else. Pose the "
         "question first; do not answer it in the first line."
     ),
@@ -798,8 +798,8 @@ OPENING_ANGLES = {
         "volume on a flat tape."
     ),
     "absence": (
-        "Open with the second-order observation: what did NOT happen — "
-        "no bounce, no volume spike, no follow-through — and why the "
+        "Open with the second-order observation: what did NOT happen, "
+        "no bounce, no volume spike, no follow-through, and why the "
         "absence is the interesting part."
     ),
 }
@@ -878,7 +878,7 @@ def _refill_deck(rng: "random.Random | None" = None) -> None:
     """Shuffle a fresh deck from the angles not yet used today. The
     first card drawn (deck pops from the end) is never the angle
     drawn last, so no two adjacent posts — even across a cycle
-    boundary — share an opening angle. Callers hold _angle_lock."""
+    boundary, share an opening angle. Callers hold _angle_lock."""
     global _angle_deck
     used = _read_used()
     names = [n for n in OPENING_ANGLES if n not in used]
@@ -895,7 +895,7 @@ def _refill_deck(rng: "random.Random | None" = None) -> None:
 def record_angle_used(name: str) -> None:
     """Record an angle as used today (no double-record). Used by
     the deck draw and by the card-type mapping, which assigns an
-    angle without drawing — later deck draws then skip it."""
+    angle without drawing, later deck draws then skip it."""
     with _angle_lock:
         used = _read_used()
         if name not in used:

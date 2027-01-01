@@ -55,7 +55,7 @@ _CONTRARIAN_POST = (
     "warning. I would be wrong if the next session holds above "
     "$1.50 on volume clearly stronger than $1.0M, with buyers "
     "absorbing every dip instead of chasing the open. Until then "
-    "the crowded long is the fragile side. $XYZ at $1.50 — is this "
+    "the crowded long is the fragile side. $XYZ at $1.50, is this "
     "a breakout, or just a crowded trade waiting for a reason to "
     "unwind?"
 )
@@ -71,7 +71,7 @@ _ONCHAIN_POST = (
     "matters is the one that has not shown up yet: no fresh supply "
     "hitting exchanges, no spike in deposits that usually precedes "
     "a top. Watch whether the next session brings a deposit spike "
-    "above $1.0M in size or keeps the quiet flow intact — does the "
+    "above $1.0M in size or keeps the quiet flow intact, does the "
     "accumulation story hold?"
 )
 
@@ -83,7 +83,7 @@ _ONCHAIN_POST = (
 _PULSE_POST = ("$XYZ jumped +5.0% to $1.50 on $1.0M of volume.\n"
                "Steady demand, no headline behind it.\n\n"
                "The bid stayed firm through the close and buyers kept "
-               "lifting every offer near the highs. $XYZ at $1.50 — "
+               "lifting every offer near the highs. $XYZ at $1.50, "
                "does the bid hold, or does the move fade first?")
 
 

@@ -93,6 +93,18 @@ CREAM_FIXED_OPENING = (
     "new level.")
 CREAM_FIXED_HEADLINE = "Cream Surges 65.4% Without a Named Catalyst"
 
+# CREAM attempt-1 unwritten with its em dashes rewritten as
+# commas (em-dash gate, 1 Jan 2027); otherwise verbatim.
+CREAM_FIXED_UNWRITTEN = (
+    "The bullish conclusion is that the token made a substantial "
+    "advance, outperformed BTC, and ended the recorded session at "
+    "its high. The absence of an identified cause does not erase "
+    "those facts; it does keep the meaning unfinished. What would "
+    "change the read is a reversal that breaks the recorded "
+    "session low and fails to recover it. Until the record adds "
+    "that confirmation, or a clearer explanation, the advance "
+    "remains a strong event without a settled account.")
+
 # CREAM attempt-1 replacement hidden context: same D5 trim as the
 # PYR one — the attempt-1 HC names 6 unavailable items; the fixed
 # HC keeps the numbers and names 2 (+ the fillable news catalyst).
@@ -273,6 +285,10 @@ def test_collector_failure_lists_for_fixtures():
     cream_pack = _load("cream_attempt1_pack.json")
     assert collect_article_failures(
         cream, cream_pack["facts"], cream_pack) == [
+        # Em-dash gate (1 Jan 2027): opening and unwritten
+        # carry em dashes, each reported on its field.
+        ("em_dash:opening", "1", "opening"),
+        ("em_dash:unwritten", "1", "unwritten"),
         ("mechanical_opening", "1", "opening"),
         ("headline_all_caps", "5", "headline"),
         ("cross_section_restatement:opening", "1", "opening"),
@@ -433,7 +449,8 @@ def test_cream_multifield_repair_one_round(monkeypatch, audit_lines):
     pack = _load("cream_attempt1_pack.json")
     repair = {"opening": CREAM_FIXED_OPENING,
               "headline": CREAM_FIXED_HEADLINE,
-              "hidden_context": CREAM_FIXED_HIDDEN_CONTEXT}
+              "hidden_context": CREAM_FIXED_HIDDEN_CONTEXT,
+              "unwritten": CREAM_FIXED_UNWRITTEN}
     pg, calls, _ = _setup(
         monkeypatch, [json.dumps(cream), json.dumps(repair)], pack=pack)
     result = pg.generate_longform(CREAM_TOKEN, "GAINERS", {})
@@ -457,9 +474,12 @@ def test_cream_multifield_repair_one_round(monkeypatch, audit_lines):
     assert CREAM_FIXED_HIDDEN_CONTEXT in body
     assert pg.LAST_DRAFT_META["article"]["headline"] == \
         CREAM_FIXED_HEADLINE
+    assert "em_dash:opening" in repair_prompt
+    assert "em_dash:unwritten" in repair_prompt
     assert any(
         "REPAIR_REQUESTED" in line
-        and "fields=opening,headline,hidden_context" in line
+        and "fields=opening,unwritten,headline,hidden_context"
+        in line
         for line in audit_lines)
 
 
